@@ -26,6 +26,9 @@ public partial class FreeFlyCamera : Camera3D
     /// <summary>Запрос на скриншот — обрабатывает Main (нужен доступ к shotDir).</summary>
     public event Action ScreenshotRequested;
 
+    /// <summary>Внешний запрос кадра (демо-сцена игрока Ф17.1): P вне класса недоступно.</summary>
+    public void RequestScreenshot() => ScreenshotRequested?.Invoke();
+
     /// <summary>Текущая сглаженная скорость, м/с (для HUD).</summary>
     public float Speed => _velocity.Length();
 
@@ -40,9 +43,21 @@ public partial class FreeFlyCamera : Camera3D
     /// <summary>Блокировка полёта и хоткеев на время открытого диалога поиска (Ctrl+F).</summary>
     public bool InputBlocked;
 
+    // --- Ф17.1 (v0.86): игрок-житель (GOR_PLAYER=1) -----------------------
+    /// <summary>Фильтр движения пешехода: (from,to) → исправленная точка
+    /// (скольжение вдоль стен, PlayerAgentNode). null — как раньше.</summary>
+    public Func<Vector3, Vector3, Vector3> PedFilter;
+    /// <summary>Подтягивание камеры 3-го лица у стен: (eye,desired) → ближе к eye.</summary>
+    public Func<Vector3, Vector3, Vector3> Occlude;
+    /// <summary>Камера 3-го лица (V; пешеход + PlayerAgentNode).</summary>
+    public bool ThirdPerson;
+    /// <summary>ТС игрока: движение камеры ведёт PlayerAgentNode, своё отключено.</summary>
+    public bool DriveMode;
+
     private float _yaw, _pitch;
     private bool _captured;
     private bool _ped;
+    private Vector3 _pedPos;   // Ф17.1: якорь «глаз» пешехода (истина о теле игрока)
     private bool _flying;
     private Vector3 _flyStartPos, _flyEndPos, _flyLookAt;
     private float _flyT;
@@ -97,8 +112,8 @@ public partial class FreeFlyCamera : Camera3D
                 }
                 else if (k.Keycode == Key.P)
                     ScreenshotRequested?.Invoke();
-                else if (k.Keycode == Key.N)
-                    SetPedestrian(!_ped);
+                else if (k.Keycode == Key.N && !DriveMode)
+                    SetPedestrian(!_ped); // в ТС игрока (Ф17.1) N не действует
                 break;
         }
     }
@@ -123,6 +138,9 @@ public partial class FreeFlyCamera : Camera3D
 
         if (_ped)
         {
+            if (DriveMode)
+                return; // Ф17.1: в ТС игрока камеру ведёт PlayerAgentNode
+
             // Пешеход: WASD — ходьба/бег в плоскости взгляда (только yaw),
             // вертикаль не управляется — камера прижата к рельефу.
             if (FlyEnabled)
@@ -140,13 +158,26 @@ public partial class FreeFlyCamera : Camera3D
                 // то же экспоненциальное сглаживание, что в полёте
                 _velocity = _velocity.Lerp(target,
                     1f - Mathf.Exp(-10f * dt));
-                GlobalPosition += _velocity * dt;
+                // Ф17.1: движение через якорь «глаз» + коллизии (стены зданий):
+                // скольжение вдоль стены, сквозь здание не пройти.
+                var from = _pedPos;
+                _pedPos += _velocity * dt;
+                if (PedFilter != null)
+                    _pedPos = PedFilter(from, _pedPos);
             }
             // Посадка на уровень глаз работает и при FlyEnabled=false —
             // чтобы GOR_PED=1 с автоматическими прогонами/GOR_POSE давал
             // кадр с уровня глаз.
-            var p = GlobalPosition;
-            GlobalPosition = new Vector3(p.X, PedGround(p.X, p.Z), p.Z);
+            _pedPos = new Vector3(_pedPos.X, PedGround(_pedPos.X, _pedPos.Z), _pedPos.Z);
+            if (ThirdPerson && Occlude != null)
+            {
+                // 3-е лицо: камера сзади-сверху, у стен подтягивается к глазам.
+                Vector3 fwd = LookDir(_yaw, _pitch);
+                Vector3 desired = _pedPos + new Vector3(0f, 0.55f, 0f) - fwd * 4.6f;
+                GlobalPosition = Occlude(_pedPos, desired);
+            }
+            else
+                GlobalPosition = _pedPos;
             return;
         }
 
@@ -180,10 +211,36 @@ public partial class FreeFlyCamera : Camera3D
         _velocity = Vector3.Zero;
         var p = GlobalPosition;
         float y = PedGround(p.X, p.Z);
-        GlobalPosition = new Vector3(p.X, y, p.Z);
+        _pedPos = new Vector3(p.X, y, p.Z); // Ф17.1: якорь глаз синхронизируется
+        GlobalPosition = _pedPos;
         GD.Print($"[cam] пешеход {(on ? "вкл" : "выкл")} (клавиша N/GOR_PED): " +
                  $"посадка y={y:F1} (глаза {EyeHeight:F1} м над рельефом)");
     }
+
+    // --- Ф17.1 (v0.86): API игрока-жителя ---------------------------------
+
+    /// <summary>Якорь «глаз» пешехода (истина о положении тела игрока).</summary>
+    public Vector3 PedPos => _pedPos;
+
+    /// <summary>Курс тела (yaw) для меша-плейсхолдера игрока.</summary>
+    public float BodyYaw => _yaw;
+
+    /// <summary>Единичный вектор взгляда по yaw/pitch (камера 3-го лица).</summary>
+    public static Vector3 LookDir(float yaw, float pitch) =>
+        new(-Mathf.Cos(pitch) * Mathf.Sin(yaw), Mathf.Sin(pitch),
+            -Mathf.Cos(pitch) * Mathf.Cos(yaw));
+
+    /// <summary>Поставить пешехода в точку (выход из ТС PlayerAgentNode).</summary>
+    public void SetPedestrianAt(Vector3 eyePos)
+    {
+        _ped = true;
+        _velocity = Vector3.Zero;
+        _pedPos = eyePos;
+        GlobalPosition = eyePos;
+    }
+
+    /// <summary>Погасить сглаженную скорость (переходы в/из ТС).</summary>
+    public void StopMotion() => _velocity = Vector3.Zero;
 
     private float PedGround(float x, float z) =>
         MathF.Max(GroundAt?.Invoke(x, z) ?? 0f, GroundMin) + EyeHeight;
@@ -203,7 +260,8 @@ public partial class FreeFlyCamera : Camera3D
         if (_ped)
         {
             Vector3 p = targetPos + new Vector3(0f, 0f, 18f);
-            GlobalPosition = new Vector3(p.X, PedGround(p.X, p.Z), p.Z);
+            _pedPos = new Vector3(p.X, PedGround(p.X, p.Z), p.Z);
+            GlobalPosition = _pedPos; // 1-е лицо; 3-е лицо подставится в _Process
             LookAt(targetPos + new Vector3(0f, 2f, 0f), Vector3.Up);
             SyncAngles();
             return;

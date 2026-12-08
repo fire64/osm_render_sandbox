@@ -54,6 +54,11 @@ public partial class Main : Node3D
     // --- Режим работы ---
     /// <summary>Свободная камера (по умолчанию); автоматические прогоны: GOR_FLY=0.</summary>
     private readonly bool _fly = EnvS("GOR_FLY", "1") == "1";
+    /// <summary>Ф17.1 (v0.86): игрок-житель (GOR_PLAYER=1) — коллизии, камера
+    /// 3-го лица, ТС-плейсхолдер. Автопрогоны (GOR_PLAYER не задан) не меняются.</summary>
+    private readonly bool _player = PlayerAgentNode.Enabled;
+    private PlayerAgentNode _agent;
+    private Label _playerHints;
     // --- Ф12.1: автоматическая подгрузка локаций при движении камеры ---
     private readonly bool _streamEnabled = EnvS("GOR_STREAM", EnvS("GOR_FLY", "1")) == "1";
     // --- Ф16.1: неблокирующая загрузка тайлов (фон: декод/геометрия/кеш,
@@ -485,6 +490,8 @@ public partial class Main : Node3D
                 North = north,
                 Scale = Math.Cos(_centerLat * Math.PI / 180.0),
             };
+            // Ф17.1: контуры зданий для коллизий игрока собираются ДО билда
+            OsmMeshBuilder.CollectFootprints = _player;
             osmMeshes = OsmMeshBuilder.Build(osm, grid, frame);
             if (osmMeshes.BuildingChunks != null)
                 AddChunkNodes(osmMeshes.BuildingChunks, "osm_buildings", initParent);
@@ -504,6 +511,11 @@ public partial class Main : Node3D
             AddOsmNode(osmMeshes.Landuse, "osm_landuse", false, initParent);
             AddPoiLayers(osmMeshes.Poi, initParent);
             LivingCity.Mount(osmMeshes, initParent, Night);
+            // Ф17.1 (v0.86): игрок-житель поверх города (тело/ТС/камера 3-го лица)
+            if (_player)
+                _agent = PlayerAgentNode.Mount(osmMeshes, initParent,
+                    (FreeFlyCamera)_camera, SampleWorldGround,
+                    () => ((FreeFlyCamera)_camera)?.InputBlocked ?? true);
             // notimplemented.txt пишем сразу после билда: свободный полёт
             // (GOR_FLY=1) завершается раньше «хвоста» RunAsync.
             WriteNotImplementedLog();
@@ -1183,6 +1195,14 @@ public partial class Main : Node3D
         hud.AddChild(_status);
         hud.AddChild(_info);
         hud.AddChild(_hint);
+        // Ф17.1 (v0.86): подсказки игрока-жителя (GOR_PLAYER=1)
+        if (_player)
+        {
+            _playerHints = MakeLabel(14, new Vector2(16, 82));
+            _playerHints.Text = "[N] пешком/полёт · [V] вид 1/3 · [F] сесть/выйти из ТС · [M] карта";
+            _playerHints.Visible = true;
+            hud.AddChild(_playerHints);
+        }
         if (_fly)
         {
             _miniMap = new MiniMap(_cacheDirRef, LoadTokens());
@@ -1533,6 +1553,19 @@ public partial class Main : Node3D
                 GD.Print($"[hotkey] подписи: {(_labelsVisible ? "вкл" : "выкл")}");
                 return;
             }
+            // Ф17.1 (v0.86): игрок — вид 1/3-го лица (V) и ТС-плейсхолдер (F)
+            if (k.Keycode == Key.V && _agent != null && !_agent.InCar)
+            {
+                var fc = (FreeFlyCamera)_camera;
+                fc.ThirdPerson = !fc.ThirdPerson;
+                GD.Print($"[hotkey] вид: {(fc.ThirdPerson ? "3-е лицо" : "1-е лицо")}");
+                return;
+            }
+            if (k.Keycode == Key.F && !k.CtrlPressed && _agent != null)
+            {
+                _agent.ToggleCar();
+                return;
+            }
         }
         if (_picker == null)
             return;
@@ -1844,7 +1877,14 @@ public partial class Main : Node3D
             lat = _northRef - p.Z / _extentRef * (_northRef - _southRef);
         }
         float alt = p.Y - SampleWorldGround(p.X, p.Z);
+        // Ф17.1: игрок-житель перехватывает тег режима (пешком / авто км/ч)
         string modeTag = ((FreeFlyCamera)_camera).IsPedestrian ? "пешеход · " : "";
+        float shownSpeed = ((FreeFlyCamera)_camera).Speed;
+        if (_agent != null)
+        {
+            modeTag = _agent.StatusTag();
+            if (_agent.InCar) shownSpeed = _agent.SpeedKmh / 3.6f;
+        }
         string streamTag = "";
         if (_streamer != null)
         {
@@ -1856,7 +1896,7 @@ public partial class Main : Node3D
         string coordStr = $"{Math.Abs(lat):F4}°{(lat >= 0 ? "N" : "S")} {Math.Abs(lon):F4}°{(lon >= 0 ? "E" : "W")}";
         if (_coordsLabel != null) _coordsLabel.Text = coordStr;
         if (_miniMap != null) _miniMap.UpdatePose(lat, lon, -_camera.GlobalTransform.Basis.Z);
-        SetStatus($"{fpsNow:F0} FPS · {modeTag}скорость {((FreeFlyCamera)_camera).Speed:F0} м/с · " +
+        SetStatus($"{fpsNow:F0} FPS · {modeTag}скорость {shownSpeed:F0} м/с · " +
                   $"высота {alt:F0} м{streamTag}");
     }
 
@@ -4791,6 +4831,48 @@ public partial class Main : Node3D
              lcNode.WheelCount == 1 && lcNode.CraneCount == 1 && lcNode.BeaconCount == 1)
                 ? new Color(0, 1, 0) : new Color(1, 0, 0), new Color(0, 1, 0));
         lcHost.Free();
+
+        // Ф17.1 (v0.86): PlayerAgent — контуры→грид→коллизии, кинематика ТС
+        OsmMeshBuilder.CollectFootprints = true;
+        var paOsm = new OsmData();
+        paOsm.Ways.Add(new OsmWay
+        {
+            Id = 860001,
+            Geometry = new[]
+            {
+                new[] { 46.7050, 38.2090 }, new[] { 46.7050, 38.2100 },
+                new[] { 46.7060, 38.2100 }, new[] { 46.7060, 38.2090 },
+                new[] { 46.7050, 38.2090 },
+            },
+            Tags = new() { { "building", "yes" }, { "height", "12" } },
+        });
+        var paRes = OsmMeshBuilder.Build(paOsm, awGrid, awFrame);
+        Check("Ф17.1: контур здания собран (Result.Footprints)",
+            paRes.Footprints.Count >= 1 ? 1 : 0, 1, 0.1);
+
+        var paGrid = new CollisionGrid();
+        paGrid.AddSeg(-10f, 0f, 10f, 0f, 0f, 12f); // стена вдоль X на z=0
+        var pBlocked = paGrid.Resolve(new Vector2(0, -6), new Vector2(0, 6), 0.45f, 0f);
+        Check("Ф17.1: стена отбивает проход (сквозь здание не пройти)",
+            pBlocked.Y < -0.40f && pBlocked.Y > -0.50f ? 1 : 0, 1, 0.1);
+        var pSlide = paGrid.Resolve(new Vector2(-5, -2), new Vector2(5, -2), 0.45f, 0f);
+        Check("Ф17.1: скольжение вдоль стены свободно",
+            pSlide.X > 4.5f && pSlide.Y < -1.5f ? 1 : 0, 1, 0.1);
+
+        var paCar = new PlayerCar { Pos = new Vector2(0, -8), Heading = MathF.PI, Speed = 0f };
+        for (int i = 0; i < 120; i++)
+            paCar.Step(1f / 60f, paGrid, (x, z) => 0f,
+                true, false, false, false, false);
+        Check("Ф17.1: ТС разгоняется и упирается в стену (без NaN)",
+            !float.IsNaN(paCar.Pos.X) && !float.IsNaN(paCar.Pos.Y) &&
+            paCar.Pos.Y < -1.25f && paCar.Pos.Y > -2.4f ? 1 : 0, 1, 0.1);
+        var paCar2 = new PlayerCar { Pos = new Vector2(0, -8), Heading = MathF.PI, Speed = 0f };
+        for (int i = 0; i < 120; i++)
+            paCar2.Step(1f / 60f, paGrid, (x, z) => 0f,
+                true, false, i > 30, false, false);
+        Check("Ф17.1: руль работает (курс меняется)",
+            MathF.Abs(paCar2.Heading - MathF.PI) > 0.15f ? 1 : 0, 1, 0.1);
+        OsmMeshBuilder.CollectFootprints = false;
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.

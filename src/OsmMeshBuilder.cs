@@ -51,6 +51,9 @@ public static class OsmMeshBuilder
         public int HumpCount;                    // v0.49 (Ф10.5): лежачих полицейских
         public int HumpSkipped;                  // v0.49 (Ф10.5): скипнуто (узел не на дороге)
         public int CanopyCount, PedAreaCount;
+        // Ф17.1 (v0.86): контуры зданий для коллизий игрока (GOR_PLAYER=1,
+        // selftest) — собираются в BuildBuilding при CollectFootprints=true.
+        public List<BuildingFootprint> Footprints = new();
         public List<ChunkOut> BuildingChunks, RoadChunks, BarrierChunks;
         // Ф16.1: отложенные буферы (GOR_ASYNC_TILE=1) — геометрия собирается
         // в фоновом потоке как чистый C#; ArrayMesh/материалы/POI-прототипы
@@ -723,6 +726,10 @@ void fragment() {
         public Vector3 Center;
         public float RangeEnd;
     }
+
+    /// <summary>Ф17.1 (v0.86): собирать контуры зданий в Result.Footprints
+    /// (включает Main при GOR_PLAYER=1 и selftest). Включается ДО Build.</summary>
+    public static bool CollectFootprints;
 
     private static bool _deferred;
 
@@ -3402,6 +3409,34 @@ void fragment() {
             baseY -= shift;
             maxG -= shift;
             for (int i = 0; i < vn; i++) grounds[i] -= shift;
+        }
+        // Ф17.1 (v0.86): контур для коллизий игрока — внешнее кольцо; дыры
+        // (дворы) тоже стены. building:part скипается: главный контур уже есть.
+        if (CollectFootprints && !part && outer.Count >= 3)
+        {
+            var fp = new BuildingFootprint
+            {
+                Points = new Vector2[vn],
+                BaseY = baseY,
+                TopY = baseY + spec.Height,
+            };
+            for (int i = 0; i < vn; i++)
+                fp.Points[i] = new Vector2((float)outer[i].X, (float)outer[i].Z);
+            res.Footprints.Add(fp);
+            if (holes != null)
+                foreach (var h in holes)
+                {
+                    if (h.Count < 3) continue;
+                    var hf = new BuildingFootprint
+                    {
+                        Points = new Vector2[h.Count],
+                        BaseY = baseY,
+                        TopY = baseY + spec.Height,
+                    };
+                    for (int i = 0; i < h.Count; i++)
+                        hf.Points[i] = new Vector2((float)h[i].X, (float)h[i].Z);
+                    res.Footprints.Add(hf);
+                }
         }
         // Культовое здание без height/levels: стены собора много выше
         // бытового дефолта 5 м — иначе барабаны с min_height «висят».
