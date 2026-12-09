@@ -150,7 +150,7 @@ public sealed class PedGraph
 
 // --- жители: FSM суточного цикла (GDD §4.2/§11.3) --------------------------
 
-public enum ResPhase { Sleep, Home, Walk, AtStop, Work }
+public enum ResPhase { Sleep, Home, Walk, AtStop, OnBus, Work }
 public enum ResProfile { Neat, Hurry, Stroller }   // аккуратист/спешка/гуляка
 public enum ResShift { Morning, Day, Night }        // 06–14 / 14–22 / 22–06
 
@@ -180,6 +180,11 @@ public sealed class Resident
     public int VisVariant, VisIdx;    // слот в MultiMesh-группе
     public string Track = "";         // трек приёмки «дом → остановка → работа → дом»
     public float LateralOffset;       // боковой сдвиг от оси тротуара
+
+    // Поездка в ОТ (Ф17.4 M3): LivingCity управляет позицией и высадкой
+    public object BusRef;             // VehicleState автобуса (без типа — чистота PedSim)
+    public Vector3 SeatOffset;        // сидячее место относительно автобуса
+    public int BoardedIdx = -1;       // индекс остановки посадки на маршруте
 
     private const double ShiftLen = 8.0; // длительность смены, игровых часов
 
@@ -355,7 +360,8 @@ public static class PedSim
             case 0: // дошёл до остановки
                 r.Phase = ResPhase.AtStop;
                 r.Rng = r.Rng * 1664525u + 1013904223u;
-                r.WaitTimer = 0.03 + (r.Rng >> 8 & 63) / 63f * 0.06; // 2–5.5 мин
+                // ожидание автобуса 6–15 игровых минут (окно для посадки M3)
+                r.WaitTimer = 0.10 + (r.Rng >> 8 & 63) / 63f * 0.15;
                 r.Track += $"stop@{r.Tod(hoursAbs):F1} ";
                 ArrivedStops++;
                 break;

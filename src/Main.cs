@@ -1829,6 +1829,10 @@ public partial class Main : Node3D
         // Ф17.3: часы города для суточного цикла жителей (источник — время суток)
         if (_livingCity != null) _livingCity.CityHours = _daytimeHour;
 
+        // Ф17.4: игрок-пассажир автобуса (E у остановившегося — сесть/выйти)
+        if (_livingCity != null && _agent != null)
+            _livingCity.StepPlayerBus(_agent, delta);
+
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
             return;
 
@@ -5141,6 +5145,97 @@ public partial class Main : Node3D
             cycleOk && returnedHome ? 1 : 0, 1, 0.1);
         Check("Ф17.3: переход на общей фазе — ждёт на красном дороге, идёт на зелёном",
             crossingsWaited > 0 ? 1 : 0, 1, 0.1);
+
+        // Ф17.4 (v0.89): TransitSim — расписание, пассажиры, оплата
+        Check("Ф17.4: расписание ОТ — интервал 14 мин днём / 30 мин вечером",
+            TransitSim.HeadwayMinutes(12.0) == 14.0 &&
+            TransitSim.HeadwayMinutes(22.0) == 30.0 ? 1 : 0, 1, 0.1);
+
+        TransitSim.ResetStats();
+        PedSim.ResetStats();
+        var busRider = resA[Math.Min(1, resA.Count - 1)];
+        busRider.Phase = ResPhase.AtStop;
+        busRider.WalkGoal = 1;
+        bool boarded = TransitSim.TryBoard(busRider, true, 4f, 0);
+        bool paid = TransitSim.PayFare(busRider);
+        Check("Ф17.4: посадка с остановки + оплата 2 ₡ (или заяц ~5%)",
+            boarded && busRider.Phase == ResPhase.AtStop &&
+            (paid ? TransitSim.FareRevenue == 2f
+                  : TransitSim.FareEvaders == 1) ? 1 : 0, 1, 0.1);
+        Check("Ф17.4: вместимость автобуса — на полных дверях закрыты",
+            !TransitSim.TryBoard(resA[resA.Count - 1], true, 4f, TransitSim.BusCapacity)
+                ? 1 : 0, 1, 0.1);
+
+        // Высадка: остановки 0..4 на линии (узлы 5,15,25,35,39), цель — узел 36:
+        // с остановки 0 (узел 5) лучшая — узел 35 (остановка 3)
+        var alightLine = new List<int> { 5, 15, 25, 35, 39 };
+        int exitIdx = TransitSim.BestAlightStop(alightLine, pedGraph, 36, 0);
+        Check("Ф17.4: высадка на остановке, минимальной пешей до цели",
+            exitIdx == 3 ? 1 : 0, 1, 0.1);
+
+        // Полный цикл жителя с автобусом: дом→ост→автобус→высадка→работа
+        TransitSim.ResetStats();
+        PedSim.ResetStats();
+        var sim2 = resA[resA.Count - 1];
+        sim2.Phase = ResPhase.AtStop;
+        sim2.WalkGoal = 1;
+        sim2.StopNode = 5;
+        sim2.WorkNode = 36;
+        sim2.Pos = pedGraph.Nodes[5]; // стоит на остановке 0 (узел 5)
+        sim2.WaitTimer = 0.5; // ждёт автобус полчаса, не уходит пешком
+        var cycStops = new List<int> { 5, 15, 25, 35 };
+        float cycDist = 395f; // за 5 м до остановки 0 — автобус подберёт жителя
+        bool rodeBus = false;
+        for (int step = 0; step < 4000 && !(sim2.Phase == ResPhase.Work); step++)
+        {
+            // «автобус» катится по маршруту с dwell на каждой остановке
+            float segLen = 100f;
+            int stopK = (int)(cycDist / segLen) % cycStops.Count;
+            float stopDist = stopK * segLen;
+            bool dwelling = cycDist % segLen < 30f; // 30 м стояния у остановки
+            // позиция автобуса = точка маршрута около остановки
+            var busPos = pedGraph.Nodes[cycStops[stopK]];
+            float cycSq = busPos.DistanceSquaredTo(sim2.Pos);
+            if (sim2.Phase == ResPhase.AtStop && dwelling &&
+                TransitSim.TryBoard(sim2, true, cycSq, 0))
+            {
+                sim2.Phase = ResPhase.OnBus;
+                sim2.BoardedIdx = stopK;
+                TransitSim.PayFare(sim2);
+                TransitSim.BoardedTotal++;
+            }
+            if (sim2.Phase == ResPhase.OnBus)
+            {
+                // в автобусе позиция следует; на остановке — высадка к цели
+                sim2.Pos = busPos;
+                if (dwelling)
+                {
+                    int exitIdx2 = TransitSim.BestAlightStop(cycStops, pedGraph,
+                        sim2.WorkNode, sim2.BoardedIdx);
+                    if (exitIdx2 >= 0 && exitIdx2 != sim2.BoardedIdx)
+                    {
+                        sim2.Route = pedGraph.Route(cycStops[exitIdx2], sim2.WorkNode);
+                        if (sim2.Route is { Count: >= 2 })
+                        {
+                            sim2.Phase = ResPhase.Walk;
+                            sim2.RouteIdx = 0;
+                            sim2.EdgeT = 0f;
+                            sim2.Pos = pedGraph.Nodes[cycStops[exitIdx2]];
+                            rodeBus = true;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                PedSim.StepResident(1f / 6f, 1f / 360.0, sim2, pedGraph, 8.0,
+                    _ => false);
+            }
+            cycDist += 1f; // автобус едет 1 м за шаг
+        }
+        Check("Ф17.4: полный цикл жителя с автобусом — сел, доехал, вышел, дошёл до работы",
+            rodeBus && sim2.Phase == ResPhase.Work &&
+            TransitSim.BoardedTotal >= 1 ? 1 : 0, 1, 0.1);
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.

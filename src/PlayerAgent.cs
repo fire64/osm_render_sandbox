@@ -498,11 +498,37 @@ public partial class PlayerAgentNode : Node3D
         }
 
         Cam.DriveMode = false;
+        // Ф17.4 (v0.89): пассажир автобуса — камера в кресле, тело скрыто
+        if (InBusRide)
+        {
+            Cam.GlobalPosition = BusRidePos;
+            Cam.SyncAngles();
+            _body.Visible = false;
+            return;
+        }
         // Тело следует за якорем «глаз» камеры; виден только в 3-м лице.
         var pp = Cam.PedPos;
         _body.Position = new Vector3(pp.X, pp.Y - 1.7f, pp.Z);
         _body.Rotation = new Vector3(0f, Cam.BodyYaw, 0f);
         _body.Visible = Cam.ThirdPerson;
+    }
+
+    /// <summary>Ф17.4 (v0.89): игрок едет пассажиром (позиция задаёт LivingCity).</summary>
+    public bool InBusRide { get; private set; }
+    public Vector3 BusRidePos { get; set; }
+
+    /// <summary>Сесть пассажиром в автобус (кресло у окна).</summary>
+    public void StartBusRide(Vector3 seatPos)
+    {
+        InBusRide = true;
+        BusRidePos = seatPos;
+    }
+
+    /// <summary>Выйти из автобуса на платформу остановки.</summary>
+    public void EndBusRide(Vector3 exitPos)
+    {
+        InBusRide = false;
+        if (Cam != null) Cam.GlobalPosition = exitPos;
     }
 
     /// <summary>F: сесть/выйти из ТС-плейсхолдера.</summary>

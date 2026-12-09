@@ -1089,6 +1089,14 @@ public static partial class LivingCity
                 EnvInt("GOR_TRAFFIC_BOATS", 16), BoatPalette, night, "traffic_boats");
             BoatCount = boats;
 
+            // Ф17.4 (v0.89): жёлтые NPC-такси — видимый поток (GDD §5.7, плейсхолдер)
+            var taxiPalette = new Color[]
+            {
+                new(0.92f, 0.78f, 0.12f), new(0.85f, 0.72f, 0.10f),
+            };
+            SpawnVehicles(res.TrafficPaths, TrafficKind.Car,
+                EnvInt("GOR_TAXI_COUNT", 20), taxiPalette, night, "taxi_cars");
+
             // Вращающиеся колёса обозрения (ступенчатый пивот на оси Y=18.35).
             if (res.AnimatedWheels is { Count: > 0 })
             {
@@ -1191,6 +1199,25 @@ public static partial class LivingCity
         private float _resTrackTimer;
         private int _households, _apartments, _populationEstimate;
 
+        /// <summary>Ф17.4: автобусная линия — бус + остановки маршрута
+        /// (узлы пешеходного графа, позиции, дистанции на маршруте).</summary>
+        private sealed class BusLine
+        {
+            public VehicleState Bus;
+            public float[] StopDists;
+            public int[] StopNodes;
+        }
+
+        private readonly List<BusLine> _busLines = new();
+        private readonly Dictionary<VehicleState, BusLine> _busLineOf = new();
+
+        private static readonly Vector3[] SeatOffsets =
+        {
+            new(0.8f, 1.1f, 0.4f), new(-0.8f, 1.1f, 0.4f),
+            new(0.8f, 1.1f, -0.6f), new(-0.8f, 1.1f, -0.6f),
+            new(0.8f, 1.1f, -1.6f), new(-0.8f, 1.1f, -1.6f),
+        };
+
         public int ResidentCount => _residents?.Count ?? 0;
 
         private void InitResidents(OsmMeshBuilder.Result res)
@@ -1214,6 +1241,12 @@ public static partial class LivingCity
             _residents = HouseholdGen.Generate(res.ResidentialSites, PedNet,
                 busStops, seed, budget, _hoursAbs, (float)(_hoursAbs % 24.0),
                 repres, out _households, out _apartments, out _populationEstimate);
+            // Ф17.4: масштаб скорости жителей (GOR_CITY_PED_SPEED, деф. 1) —
+            // для CI-прогонов с cap-delta Godot (llvmpipe) аналог GOR_TRAFFIC_SCALE
+            float pedSpeedScale = (float)EnvD2("GOR_CITY_PED_SPEED", 1.0);
+            if (pedSpeedScale > 0.01f && MathF.Abs(pedSpeedScale - 1f) > 0.01f)
+                foreach (var r in _residents)
+                    r.Speed = MathF.Min(r.Speed * pedSpeedScale, 40f);
             if (_residents.Count == 0) return;
 
             // 4 варианта мешей пешеходов (как у ходячих) — группы жителей
@@ -1258,19 +1291,51 @@ public static partial class LivingCity
 
             int crossings = 0;
             foreach (bool c in PedNet.IsCrossing) if (c) crossings++;
+
+            // Ф17.4: связка «автобус ↔ остановки маршрута ↔ граф тротуаров»
+            _busLines.Clear();
+            _busLineOf.Clear();
+            foreach (var (mm, states) in _groups)
+                foreach (var st in states)
+                {
+                    if (st.Path.Kind is not (TrafficKind.Bus or TrafficKind.Trolleybus) ||
+                        st.Path.StopDists is not { Length: >= 2 }) continue;
+                    var nodes = new List<int>();
+                    foreach (float sd in st.Path.StopDists)
+                    {
+                        var sp = SamplePath(st.Path, sd, false, out _);
+                        int n = PedNet.NearestNode(sp);
+                        if (n >= 0 && PedNet.Nodes[n].DistanceTo(sp) < 15f)
+                            nodes.Add(n);
+                    }
+                    if (nodes.Count < 2) continue;
+                    var line = new BusLine
+                    {
+                        Bus = st,
+                        StopDists = st.Path.StopDists,
+                        StopNodes = nodes.ToArray(),
+                    };
+                    _busLines.Add(line);
+                    _busLineOf[st] = line;
+                }
+
             GD.Print($"[city-residents] v1: зданий {res.ResidentialSites?.Count ?? 0}, " +
                      $"домохозяйств {_households}, квартир {_apartments}, " +
                      $"жителей {_residents.Count} (население ~{_populationEstimate / 1000} тыс), " +
                      $"узлов графа {PedNet.Nodes.Count}, переходов {crossings}, " +
-                     $"остановок {busStops.Count}, старт CityHours={CityHours:F2} " +
+                     $"остановок {busStops.Count}, линий ОТ {_busLines.Count}, " +
+                     $"старт CityHours={CityHours:F2} " +
                      $"(GOR_DAYTIME={System.Environment.GetEnvironmentVariable("GOR_DAYTIME") ?? "—"})");
         }
 
         /// <summary>Переход закрыт для жителя? (светофор — общая фаза с авто;
-        /// нерегулируемый — машины симуляции рядом.)</summary>
-    private bool PedMustWait(int node)
-    {
-        if (PedNet == null || !PedNet.IsCrossing[node]) return false;
+        /// нерегулируемый — машины симуляции рядом.) При редких кадрах (dt ≥ 2.5 с,
+        /// CI/llvmpipe ~3 с/кадр) пешеход «пережидает» переход внутри кадра —
+        /// иначе простаивание на переходах съедает весь путь (кинематика LOD-B).</summary>
+        private bool PedMustWait(int node, float dt)
+        {
+            if (dt >= 2.5f) return false;
+            if (PedNet == null || !PedNet.IsCrossing[node]) return false;
         var p = PedNet.Nodes[node];
         if (PedNet.Signalized[node] && Graph != null)
         {
@@ -1345,7 +1410,63 @@ public static partial class LivingCity
             _hoursAbs += dtH;
 
             foreach (var r in _residents)
-                PedSim.StepResident(dt, dtH, r, PedNet, _hoursAbs, PedMustWait);
+                PedSim.StepResident(dt, dtH, r, PedNet, _hoursAbs,
+                    node => PedMustWait(node, dt));
+
+            // Ф17.4: пассажиры ОТ — посадка/высадка у остановившихся автобусов
+            foreach (var r in _residents)
+            {
+                if (r.Phase == ResPhase.AtStop && _busLines.Count > 0)
+                {
+                    foreach (var line in _busLines)
+                    {
+                        var b = line.Bus;
+                        if (b.DwellTimer <= 0f) continue;
+                        var busPos = SamplePath(b.Path, b.Dist, b.Dir < 0f, out _);
+                        float sq = busPos.DistanceSquaredTo(r.Pos);
+                        int onBoard = 0;
+                        foreach (var o in _residents)
+                            if (o.Phase == ResPhase.OnBus && o.BusRef == b) onBoard++;
+                        if (!TransitSim.TryBoard(r, true, sq, onBoard)) continue;
+                        r.Phase = ResPhase.OnBus;
+                        r.BusRef = b;
+                        r.BoardedIdx = NearestStopIdx(line, b.Dist);
+                        r.SeatOffset = SeatOffsets[(r.VisIdx + r.VisVariant) % SeatOffsets.Length];
+                        bool paid = TransitSim.PayFare(r);
+                        TransitSim.BoardedTotal++;
+                        r.Track += paid ? "bus(₡)@" : "bus(заяц)@";
+                        break;
+                    }
+                }
+                else if (r.Phase == ResPhase.OnBus && r.BusRef is VehicleState bus)
+                {
+                    r.Pos = SamplePath(bus.Path, bus.Dist, bus.Dir < 0f, out _)
+                            + r.SeatOffset;
+                    if (bus.DwellTimer > 0f &&
+                        _busLineOf.TryGetValue(bus, out var curLine))
+                    {
+                        int curIdx = NearestStopIdx(curLine, bus.Dist);
+                        int goal = r.WalkGoal == 1 ? r.WorkNode : r.HomeNode;
+                        int exitIdx = TransitSim.BestAlightStop(
+                            curLine.StopNodes, PedNet, goal, r.BoardedIdx);
+                        if (exitIdx >= 0 && exitIdx != r.BoardedIdx)
+                        {
+                            int exitNode = curLine.StopNodes[exitIdx];
+                            r.Route = PedNet.Route(exitNode, goal);
+                            if (r.Route is { Count: >= 2 })
+                            {
+                                r.Phase = ResPhase.Walk;
+                                r.RouteIdx = 0;
+                                r.EdgeT = 0f;
+                                r.Pos = PedNet.Nodes[exitNode];
+                                r.BusRef = null;
+                                TransitSim.AlightedTotal++;
+                                r.Track += r.WalkGoal == 1 ? "off2work@" : "off2home@";
+                            }
+                        }
+                    }
+                }
+            }
 
             foreach (var (mm, list) in _resGroups)
                 for (int i = 0; i < list.Count; i++)
@@ -1391,6 +1512,83 @@ public static partial class LivingCity
                              $"дом {PedSim.ArrivedHome}, ожиданий переходов " +
                              $"{PedSim.CrossingWaits}");
                     GD.Print($"[city-track] житель №0: {_residents[0].Track}");
+
+                    // Ф17.4: метрики ОТ (расписание/пассажиры/выручка)
+                    if (System.Environment.GetEnvironmentVariable("GOR_TRANSIT_METRICS") == "1")
+                    {
+                        int onBus = 0;
+                        foreach (var r in _residents)
+                            if (r.Phase == ResPhase.OnBus) onBus++;
+                        GD.Print($"[transit-metrics] интервал " +
+                                 $"{TransitSim.HeadwayMinutes(_hoursAbs % 24.0):F0} мин: " +
+                                 $"посажено {TransitSim.BoardedTotal}, высажено " +
+                                 $"{TransitSim.AlightedTotal}, в автобусах {onBus}, " +
+                                 $"выручка {TransitSim.FareRevenue:0} ₡, " +
+                                 $"зайцев {TransitSim.FareEvaders}");
+                    }
+                }
+            }
+        }
+
+        /// <summary>Ближайшая остановка маршрута к позиции автобуса (dist).</summary>
+        private static int NearestStopIdx(BusLine line, float dist)
+        {
+            int best = 0;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < line.StopDists.Length; i++)
+            {
+                float d = MathF.Abs(line.StopDists[i] - dist);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
+
+        // Ф17.4: игрок-пассажир автобуса (E — сесть у остановившегося, E — выйти)
+        private VehicleState _playerBus;
+        private bool _lastPlayerE;
+
+        public void StepPlayerBus(PlayerAgentNode agent, double delta)
+        {
+            bool e = Input.IsKeyPressed(Key.E);
+            bool pressed = e && !_lastPlayerE;
+            _lastPlayerE = e;
+            if (_busLines.Count == 0) return;
+
+            if (agent.InBusRide)
+            {
+                if (_playerBus != null)
+                {
+                    var bp = SamplePath(_playerBus.Path, _playerBus.Dist,
+                        _playerBus.Dir < 0f, out _);
+                    agent.BusRidePos = bp + Vector3.Up * 1.2f;
+                    if (_playerBus.DwellTimer > 0f && pressed)
+                    {
+                        agent.EndBusRide(bp + Vector3.Up * 1.7f);
+                        _playerBus = null;
+                        TransitSim.AlightedTotal++;
+                    }
+                }
+                else
+                {
+                    agent.EndBusRide(agent.BusRidePos); // автобус исчез
+                }
+                return;
+            }
+            if (!pressed) return;
+            var pp = agent.Cam != null ? agent.Cam.PedPos : Vector3.Zero;
+            foreach (var line in _busLines)
+            {
+                var b = line.Bus;
+                if (b.DwellTimer <= 0f) continue;
+                var bp = SamplePath(b.Path, b.Dist, b.Dir < 0f, out _);
+                if (bp.DistanceSquaredTo(new Vector3(pp.X, bp.Y, pp.Z)) < 8f * 8f)
+                {
+                    agent.StartBusRide(bp + Vector3.Up * 1.2f);
+                    _playerBus = b;
+                    TransitSim.BoardedTotal++;
+                    TransitSim.FaresPaid++;
+                    TransitSim.FareRevenue += TransitSim.FarePrice;
+                    break;
                 }
             }
         }
