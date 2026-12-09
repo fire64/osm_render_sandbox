@@ -22,7 +22,8 @@ public static partial class LivingCity
         Trolleybus = 4,
     }
 
-    public readonly struct TrafficSegment
+    // не readonly: WayId (Ф17.2) проставляется сразу после конструктора
+    public struct TrafficSegment
     {
         public readonly TrafficKind Kind;
         public readonly Vector3[] Points;
@@ -32,6 +33,7 @@ public static partial class LivingCity
         public readonly float[] ForwardLanes;
         public readonly float[] BackwardLanes;
         public readonly string TurnLanes;
+        public long WayId;   // Ф17.2 (v0.87): OSM way-источник (RoadGraph: restrictions)
 
         public TrafficSegment(TrafficKind kind, Vector3[] points,
             float speedMps, float laneOffset, bool oneWay,
@@ -81,16 +83,27 @@ public static partial class LivingCity
         public int NextSignalIdx;
     }
 
-    /// <summary>Управление через GOR_TRAFFIC=1|0 (по умолчанию включено).</summary>
-    public static bool Enabled
-    {
-        get
+        /// <summary>Управление через GOR_TRAFFIC=1|0 (по умолчанию включено).</summary>
+        public static bool Enabled
         {
-            string v = System.Environment.GetEnvironmentVariable("GOR_TRAFFIC");
-            return string.IsNullOrEmpty(v) || (v != "0" &&
-                !v.Equals("false", StringComparison.OrdinalIgnoreCase));
+            get
+            {
+                string v = System.Environment.GetEnvironmentVariable("GOR_TRAFFIC");
+                return string.IsNullOrEmpty(v) || (v != "0" &&
+                    !v.Equals("false", StringComparison.OrdinalIgnoreCase));
+            }
         }
-    }
+
+        /// <summary>Ф17.2 (v0.87): TrafficSim v1 (машины по графу). Выключатель
+        /// GOR_TRAFFIC_SIM=0 возвращает прежний цикл (автопрогоны/сравнение).</summary>
+        public static bool SimEnabled
+        {
+            get
+            {
+                string v = System.Environment.GetEnvironmentVariable("GOR_TRAFFIC_SIM");
+                return string.IsNullOrEmpty(v) || v != "0";
+            }
+        }
 
     private static int EnvInt(string name, int defVal)
     {
@@ -725,6 +738,269 @@ public static partial class LivingCity
         return node;
     }
 
+    // --- TrafficSim v1 (Ф17.2 M1 v0.87): машины по звеньям RoadGraph -------
+
+    /// <summary>Состояние машины в симуляции v1 (детерминированное, без Godot).</summary>
+    public sealed class CarSimState
+    {
+        public RoadGraph.LaneLink Link;
+        public float Dist;              // вдоль линка, м
+        public float Speed;             // м/с
+        public float Desired;           // желаемая скорость
+        public float Driver = 1f;       // характер: 0.85–1.15 (GDD §5.2)
+        public uint Rng;                // LCG для выбора поворота (детерминизм)
+        public float WaitTimer;         // стоянка на stop-знаке
+        public float StuckTime;         // метрика взаимной блокировки
+        public RoadGraph.Junction Traversing;  // пересекает узел (null — на линке)
+        public RoadGraph.LaneLink Target;      // линк после узла
+        public Vector3 TravFrom, TravCtrl, TravTo;
+        public float TravT, TravLen;
+        public Vector3 Pos, Fwd = Vector3.Forward;
+        public bool InJunction => Traversing != null;
+    }
+
+    /// <summary>Красный/зелёный учтён? Группа подхода — свойство линка.</summary>
+    private static bool CanPass(RoadGraph.LaneLink link, float time) =>
+        !link.Signalized || RoadGraph.IsGreen(link.To, link.ArrivalNS, time);
+
+    /// <summary>Кто-то пересекает узел прямо сейчас? (въезд сериализуется —
+    /// траектории поворотов v1 могут пересекаться у центра.)</summary>
+    private static bool JunctionBusy(RoadGraph.Junction node, List<CarSimState> all)
+    {
+        if (node == null) return false; // конец линка вне перекрёстка — «свободен»
+        foreach (var o in all)
+            if (o.Traversing == node) return true;
+        return false;
+    }
+
+    /// <summary>Взвешенный выбор поворота (LCG, детерминирован).</summary>
+    private static RoadGraph.Turn PickTurn(CarSimState st, RoadGraph.LaneLink link)
+    {
+        float total = 0f;
+        foreach (var t in link.Turns)
+            if (!t.Forbidden) total += t.Weight;
+        if (total <= 0f) return null;
+        st.Rng = st.Rng * 1664525u + 1013904223u;
+        float r = (st.Rng >> 8) / 16777216f * total;
+        foreach (var t in link.Turns)
+        {
+            if (t.Forbidden) continue;
+            r -= t.Weight;
+            if (r <= 0f) return t;
+        }
+        return null;
+    }
+
+    private static Vector3 Bezier(Vector3 a, Vector3 c, Vector3 b, float t)
+    {
+        float u = 1f - t;
+        return a * (u * u) + c * (2f * u * t) + b * (t * t);
+    }
+
+    /// <summary>Контрольная точка дуги поворота: пересечение линий двух полос
+    /// (естественный срез угла в своём квадранте — не задевает полосы
+    /// встречных подходов). Прямые/параллельные — середина хорды.</summary>
+    private static Vector3 TurnCtrl(Vector3 p1, Vector3 d1, Vector3 p2, Vector3 d2,
+        Vector3 fallback)
+    {
+        // d1 — куда въехали, d2 — куда выедем; ищем p1 + t·d1 = p2 − s·d2
+        float den = d1.X * (-d2.Z) - d1.Z * (-d2.X);
+        if (MathF.Abs(den) < 1e-3f)
+            return (p1 + p2) / 2f; // прямая или разворот
+        float t = ((p2.X - p1.X) * (-d2.Z) - (p2.Z - p1.Z) * (-d2.X)) / den;
+        t = Math.Clamp(t, 0.2f, (p1.DistanceTo(p2) * 1.5f));
+        var c = p1 + d1 * t;
+        if (float.IsNaN(c.X) || float.IsNaN(c.Z)) return fallback;
+        return c;
+    }
+
+    /// <summary>
+    /// Шаг машины по графу (чистая функция — самотест зовёт напрямую):
+    /// IDM-lite следование, стоп на красный/жёлтый-близко, стоянка+уступание
+    /// на stop-знаке, проезд узла по дуге Безье, выбор поворота по весам.
+    /// </summary>
+    public static void StepCarSim(float dt, CarSimState st, List<CarSimState> all,
+        RoadGraph graph, float time)
+    {
+        if (st.Link == null) return;
+
+        // 1) Пересечение узла по дуге — не останавливаемся внутри (нет deadlock)
+        if (st.InJunction)
+        {
+            float dur = MathF.Max(st.TravLen / MathF.Max(st.Speed, 2.5f), 0.25f);
+            st.TravT = MathF.Min(st.TravT + dt, dur);
+            float t = st.TravT / dur;
+            st.Pos = Bezier(st.TravFrom, st.TravCtrl, st.TravTo, t);
+            var ahead = Bezier(st.TravFrom, st.TravCtrl, st.TravTo,
+                MathF.Min(t + 0.06f, 1f)) - st.Pos;
+            ahead.Y = 0;
+            if (ahead.LengthSquared() > 1e-6f) st.Fwd = ahead.Normalized();
+            st.Speed = MathF.Max(st.Speed, 2.5f);
+            if (t >= 1f)
+            {
+                st.Link = st.Target;
+                st.Dist = 1.0f;
+                st.Traversing = null;
+                st.Target = null;
+            }
+            return;
+        }
+
+        // 2) Желаемая скорость: класс дороги × характер, лидер на линке
+        st.Desired = st.Link.MaxSpeed * st.Driver;
+        float bestGap = float.MaxValue, bestSpeed = 0f, leaderDist = float.MaxValue;
+        foreach (var o in all)
+        {
+            if (o == st || o.InJunction || o.Link != st.Link) continue;
+            float gap = o.Dist - st.Dist;
+            // порог 0.01: при подползании к стоп-линии лидер не должен
+            // «пропасть» из поля зрения — зажим 2 м обязан работать всегда
+            if (gap > 0.01f && gap < bestGap)
+            {
+                bestGap = gap;
+                bestSpeed = o.Speed;
+                leaderDist = o.Dist;
+            }
+        }
+        if (bestGap < 15f)
+            st.Desired = MathF.Min(st.Desired,
+                bestGap < 3f ? 0f
+                    : MathF.Max(0f, bestSpeed + (bestGap - 3f) * 1.4f));
+
+        // 3) Конец линка: светофор / stop-знак / занятый узел на зелёном
+        float distEnd = st.Link.Total - st.Dist;
+        bool green = CanPass(st.Link, time);
+        bool busy = st.Link.To != null && JunctionBusy(st.Link.To, all);
+        if (st.Link.Signalized && !green)
+        {
+            if (distEnd < 20f)
+                st.Desired = MathF.Min(st.Desired,
+                    MathF.Max(0f, (distEnd - 4.5f) * 0.85f));
+            if (distEnd <= 4.5f) st.Desired = 0f;
+        }
+        else if (busy)
+        {
+            // узел занят (въезд сериализован): стоп на линии 4.5 м — за
+            // поперечными полосами; committed-машина гасит ход в «горле»,
+            // не откатываясь назад и не углубляясь в зону пересечений
+            if (distEnd < 8f)
+                st.Desired = MathF.Min(st.Desired,
+                    MathF.Max(0f, (distEnd - 4.7f) * 1.5f));
+        }
+        if (st.Link.StopSign && distEnd < 9f)
+        {
+            // Нерегулируемый: уступаю тому, кто ближе к своей линии (строгий
+            // порядок «кто ближе — тот первый», при равенстве — меньший Rng).
+            // Такой порядок тотален → очереди рассасываются, deadlock нет.
+            bool yield = false;
+            foreach (var o in all)
+            {
+                if (o == st) continue;
+                if (o.Traversing == st.Link.To) { yield = true; break; }
+                if (o.Link?.To == st.Link.To && !o.InJunction)
+                {
+                    float od = o.Link.Total - o.Dist;
+                    if (od < distEnd - 0.5f) { yield = true; break; }
+                    if (MathF.Abs(od - distEnd) <= 0.5f && o.Rng < st.Rng)
+                    { yield = true; break; }
+                }
+            }
+            if (yield)
+                st.Desired = MathF.Min(st.Desired,
+                    distEnd > 4.7f
+                        ? MathF.Max(0f, (distEnd - 4.7f) * 1.2f)
+                        : 0f);
+        }
+
+        // 4) Разгон/торможение (тормоз резче газа: 12 м/с² против 4.5)
+        if (st.Desired < st.Speed)
+            st.Speed = MathF.Max(st.Desired, st.Speed - 12f * dt);
+        else
+            st.Speed = MathF.Min(st.Desired, st.Speed + 4.5f * dt);
+
+        // 5) Продвижение. Линия Total-4.5 — точка решения: кто пересёк её на
+        //    зелёном при свободном узле — «committed», едёт дугу без отката;
+        //    остальные не пересекают её на красный/занятый узел. Плюс зажим
+        //    2 м до лидера (дискретный шаг длинный).
+        float line = st.Link.Total - 4.5f;
+        bool committed = st.Dist > line;
+        st.Dist += st.Speed * dt;
+        if (st.Link.Signalized && (!green || busy) && !committed)
+            st.Dist = MathF.Min(st.Dist, line);
+        if (leaderDist < float.MaxValue && st.Dist > leaderDist - 2f)
+            st.Dist = leaderDist - 2f;
+
+        // 6) Въезд в узел: дуга стартует прямо с линии решения
+        if (st.Dist >= line && CanPass(st.Link, time) &&
+            !JunctionBusy(st.Link.To, all))
+        {
+            var turn = PickTurn(st, st.Link);
+            if (turn == null)
+            {
+                var oldLink = st.Link;
+                Respawn(st, graph, all);
+                if (st.Link == oldLink)
+                {
+                    // тупик, свободного места нет: стоим у края, не «едем в стену»
+                    st.Speed = 0f;
+                    st.Dist = st.Link.Total;
+                    st.Pos = RoadGraph.SampleLane(st.Link, st.Link.Total, out st.Fwd);
+                }
+                return;
+            }
+            st.Traversing = st.Link.To;
+            st.Target = turn.Target;
+            st.TravFrom = RoadGraph.SampleLane(st.Link, st.Dist, out var inDir);
+            st.TravTo = RoadGraph.SampleLane(turn.Target, 1.2f, out var outDir);
+            st.TravCtrl = TurnCtrl(st.TravFrom, inDir, st.TravTo, outDir,
+                st.Traversing.Pos);
+            st.TravLen = MathF.Max(st.TravFrom.DistanceTo(st.TravTo), 2f);
+            st.TravT = 0f;
+            st.Speed = MathF.Max(st.Speed, 2.5f);
+            return;
+        }
+
+        // 7) Метрика взаимной блокировки: стоит не по правилам и не в тупике
+        //    (линк без манёвров — «припарковался у края», это не блокировка)
+        bool heldByRule = (st.Link.Signalized && !CanPass(st.Link, time)) ||
+                          (st.Link.Signalized && CanPass(st.Link, time) &&
+                           busy && distEnd < 4.7f) ||
+                          (st.Link.StopSign && distEnd < 4.7f);
+        if (st.Speed < 0.3f && !heldByRule && st.Link.Turns.Count > 0)
+            st.StuckTime += dt;
+        else st.StuckTime = 0f;
+
+        // 8) Позиция на полосе
+        st.Pos = RoadGraph.SampleLane(st.Link, st.Dist, out st.Fwd);
+    }
+
+    /// <summary>Переспавн на случайном линке (детерминированный LCG).</summary>
+    public static void Respawn(CarSimState st, RoadGraph graph, List<CarSimState> all)
+    {
+        if (graph?.Links is not { Count: > 0 }) return;
+        for (int attempt = 0; attempt < 24; attempt++)
+        {
+            st.Rng = st.Rng * 1664525u + 1013904223u;
+            var link = graph.Links[(int)((st.Rng >> 8) % (uint)graph.Links.Count)];
+            st.Rng = st.Rng * 1664525u + 1013904223u;
+            float dist = (st.Rng >> 8) / 16777216f * MathF.Max(link.Total - 8f, 0f);
+            bool free = true;
+            foreach (var o in all)
+                if (o != st && o.Link == link && MathF.Abs(o.Dist - dist) < 8f)
+                { free = false; break; }
+            if (!free) continue;
+            st.Link = link;
+            st.Dist = dist;
+            st.Speed = 0f;
+            st.WaitTimer = 0f;
+            st.StuckTime = 0f;
+            st.Traversing = null;
+            st.Pos = RoadGraph.SampleLane(link, dist, out st.Fwd);
+            return;
+        }
+        // не нашли свободного места — оставляем как есть (следующий шаг решит)
+    }
+
     public sealed partial class LivingCityNode : Node3D
     {
         private readonly List<(MultiMesh Mm, List<VehicleState> States)> _groups = new();
@@ -732,6 +1008,22 @@ public static partial class LivingCity
         private readonly List<(Node3D Pivot, float Phase)> _cranes = new();
         private readonly List<(OmniLight3D Light, MeshInstance3D Bulb, float Phase, bool Night)> _beacons = new();
         private float _time;
+        // Ф17.2: TrafficSim v1 — граф + сим-машины поверх групп MultiMesh
+        public RoadGraph Graph;
+        private List<CarSimState> _simCars;
+        private readonly Dictionary<VehicleState, CarSimState> _simByState = new();
+        private float _metricTimer;
+        // масштаб времени симуляции (CI-прогон «10 игровых минут пика»:
+        // GOR_TRAFFIC_SCALE=5 → 650 сим-секунд за 130 реальных)
+        private readonly float _simScale =
+            MathF.Max(1f, (float)EnvD2("GOR_TRAFFIC_SCALE", 1.0));
+        private float _simTime;
+
+        private static double EnvD2(string name, double def) =>
+            double.TryParse(System.Environment.GetEnvironmentVariable(name),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double v)
+                ? v : def;
 
         public int CarCount { get; private set; }
         public int BusCount { get; private set; }
@@ -747,6 +1039,11 @@ public static partial class LivingCity
             var cars = SpawnVehicles(res.TrafficPaths, TrafficKind.Car,
                 EnvInt("GOR_TRAFFIC_CARS", 220), CarPalette, night, "traffic_cars");
             CarCount = cars;
+
+            // Ф17.2 (v0.87): TrafficSim v1 — машины едут по звеньям графа
+            // и поворачивают на перекрёстках (GOR_TRAFFIC_SIM=0 — старый цикл).
+            if (SimEnabled && res.TrafficSegmentsRaw is { Count: > 0 })
+                InitSimCars(res, cars);
 
             var ptPaths = new List<TrafficPath>();
             if (PublicTransit.Enabled && res.Transit?.Routes is { Count: > 0 })
@@ -954,17 +1251,73 @@ public static partial class LivingCity
             return states.Count;
         }
 
+        /// <summary>Ф17.2: построить граф из исходных сегментов и расставить
+        /// сим-машины по звеньям (детерминированный сид города).</summary>
+        private void InitSimCars(OsmMeshBuilder.Result res, int carCount)
+        {
+            Graph = RoadGraph.Build(res.TrafficSegmentsRaw,
+                res.TrafficSignalNodes, res.TrafficStopNodes, res.Restrictions);
+            if (Graph.Links.Count == 0)
+            {
+                GD.Print("[traffic-sim] граф пуст — машины остаются в старом цикле");
+                return;
+            }
+            _simCars = new List<CarSimState>(carCount);
+            uint seed = 20261209u;
+            for (int i = 0; i < carCount; i++)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                var st = new CarSimState { Rng = seed };
+                st.Driver = 0.85f + (st.Rng >> 9) / 8388608f * 0.3f; // 0.85–1.15
+                Respawn(st, Graph, _simCars);
+                _simCars.Add(st);
+            }
+            // привязка к слотам группы машин (порядок SpawnVehicles)
+            var carGroup = _groups.Find(g2 => g2.States.Count > 0 &&
+                g2.States[0].Path.Kind == TrafficKind.Car);
+            if (carGroup.States != null)
+                for (int i = 0; i < carGroup.States.Count && i < _simCars.Count; i++)
+                    _simByState[carGroup.States[i]] = _simCars[i];
+            GD.Print($"[traffic-sim] v1: узлов {Graph.Junctions.Count} " +
+                     $"(сигнальных {CountSignalized()}), звеньев {Graph.Links.Count}, " +
+                     $"запретов манёвров {Graph.ForbiddenTurns}, машин {_simCars.Count}");
+        }
+
+        private int CountSignalized()
+        {
+            int n = 0;
+            foreach (var j in Graph.Junctions) if (j.Signalized) n++;
+            return n;
+        }
+
         public override void _Process(double delta) => Step((float)delta);
 
         public void Step(float dt)
         {
             _time += dt;
 
+            // Ф17.2: TrafficSim v1 — шаг машин по графу (с масштабом времени)
+            if (_simCars != null)
+            {
+                float simDt = MathF.Min(dt * _simScale, 6.0f); // защита шага
+                _simTime += simDt;
+                foreach (var sim in _simCars)
+                    StepCarSim(simDt, sim, _simCars, Graph, _simTime);
+            }
+
             foreach (var (mm, states) in _groups)
             {
                 for (int i = 0; i < states.Count; i++)
                 {
                     var st = states[i];
+                    // Ф17.2: машина в симуляции v1 — трансформ из графа,
+                    // старый цикл (пути/фазы) остаётся для ОТ (автобус/трамвай)
+                    if (_simByState.TryGetValue(st, out var sim))
+                    {
+                        mm.SetInstanceTransform(i,
+                            new Transform3D(BuildVehicleBasis(sim.Fwd), sim.Pos));
+                        continue;
+                    }
                     // Ф16.8: плавное перестроение по turn:lanes ближе к концу маршрута
                     if (st.Path.Kind == TrafficKind.Car && !string.IsNullOrEmpty(st.Path.TurnLanes) &&
                         st.Dist > st.Path.TotalLen * 0.78f && st.Dir > 0f &&
@@ -1044,6 +1397,29 @@ public static partial class LivingCity
                         out Vector3 fwd, st.CurLaneOffset);
                     Basis b = BuildVehicleBasis(fwd);
                     mm.SetInstanceTransform(i, new Transform3D(b, pos));
+                }
+            }
+
+            // Ф17.2: метрики симуляции (GOR_TRAFFIC_METRICS=1, headless-приёмка
+            // GDD §11.10: 10 игровых минут пика — блокировки/застывшие в лог)
+            if (_simCars != null)
+            {
+                _metricTimer += dt;
+                if (_metricTimer >= 10f)
+                {
+                    _metricTimer = 0f;
+                    int stuck = 0;
+                    float worst = 0f;
+                    foreach (var sim in _simCars)
+                    {
+                        if (sim.StuckTime > 25f) stuck++;
+                        worst = MathF.Max(worst, sim.StuckTime);
+                    }
+                    if (System.Environment.GetEnvironmentVariable(
+                            "GOR_TRAFFIC_METRICS") == "1")
+                        GD.Print($"[traffic-metrics] t_sim={_simTime:F0} с: " +
+                                 $"машин {_simCars.Count}, блокировок >25 с: {stuck}, " +
+                                 $"худшее ожидание {worst:F1} с");
                 }
             }
 

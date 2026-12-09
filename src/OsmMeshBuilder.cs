@@ -54,6 +54,12 @@ public static class OsmMeshBuilder
         // Ф17.1 (v0.86): контуры зданий для коллизий игрока (GOR_PLAYER=1,
         // selftest) — собираются в BuildBuilding при CollectFootprints=true.
         public List<BuildingFootprint> Footprints = new();
+        // Ф17.2 (v0.87): исходные car-сегменты трафика до мержа (RoadGraph),
+        // узлы светофоров/знаков отдельно и запреты манёвров из OSM.
+        public List<LivingCity.TrafficSegment> TrafficSegmentsRaw;
+        public List<Vector3> TrafficSignalNodes = new();
+        public List<Vector3> TrafficStopNodes = new();
+        public List<RoadGraph.TurnRestriction> Restrictions = new();
         public List<ChunkOut> BuildingChunks, RoadChunks, BarrierChunks;
         // Ф16.1: отложенные буферы (GOR_ASYNC_TILE=1) — геометрия собирается
         // в фоновом потоке как чистый C#; ArrayMesh/материалы/POI-прототипы
@@ -1591,6 +1597,8 @@ void fragment() {
         var coastWays = new List<OsmWay>();   // море строим после цикла (Ф1.2)
         var trafficSegs = new List<LivingCity.TrafficSegment>();
         var stopNodes = new List<Vector3>();
+        var signalNodes = new List<Vector3>();   // Ф17.2: highway=traffic_signals
+        var stopSignNodes = new List<Vector3>(); // Ф17.2: highway=stop
         var pedSegs = new List<LivingCity.PedestrianSegment>();
         var pedSignals = new List<Vector3>();
         // v0.20: вся вода — материал sea.tres (roughness 0.12, метал. 0.05):
@@ -1726,9 +1734,11 @@ void fragment() {
                         }
                         var (fwdLanes, bwdLanes) = RoadSpec.ComputeLaneCenters(rspec);
                         float firstLane = fwdLanes.Length > 0 ? fwdLanes[0] : laneOff;
-                        trafficSegs.Add(new LivingCity.TrafficSegment(
+                        var seg = new LivingCity.TrafficSegment(
                             LivingCity.TrafficKind.Car, pts, speedMps, firstLane, rspec.OneWay,
-                            fwdLanes, bwdLanes, rspec.TurnLanes));
+                            fwdLanes, bwdLanes, rspec.TurnLanes);
+                        seg.WayId = w.Id; // Ф17.2: RoadGraph — restrictions по way
+                        trafficSegs.Add(seg);
                     }
                     if (LivingCity.PedsEnabled && rspec.Layer >= 0 && run.Count >= 2)
                     {
@@ -2482,7 +2492,14 @@ void fragment() {
                 !isAerowayNode && !isCalming && !isSeamark) continue;
             var (nx, nz) = frame.ToWorld(n.Lat, n.Lon);
             if (LivingCity.Enabled && n.Tags.GetValueOrDefault("highway") is "traffic_signals" or "stop")
+            {
                 stopNodes.Add(new Vector3((float)nx, 0f, (float)nz));
+                // Ф17.2: раздельно — светофоры управляют фазами, stop — уступанием
+                if (n.Tags["highway"] == "traffic_signals")
+                    signalNodes.Add(new Vector3((float)nx, 0f, (float)nz));
+                else
+                    stopSignNodes.Add(new Vector3((float)nx, 0f, (float)nz));
+            }
             if (LivingCity.PedsEnabled && n.Tags.GetValueOrDefault("highway") is "traffic_signals" or "crossing")
                 pedSignals.Add(new Vector3((float)nx, 0f, (float)nz));
             // Ориентация: у дороги — створ поперёк, у забора — вдоль линии;
@@ -2679,6 +2696,28 @@ void fragment() {
                     { viaRefR = mmR.Ref; break; }
                 viaStack.TryGetValue(viaRefR, out int stackR);
                 viaStack[viaRefR] = stackR + 1;
+                // Ф17.2 (v0.87): запрет манёвра для RoadGraph — from/to ways +
+                // тип по тегу restriction (неизвестные типы — только знак)
+                if (rel.Tags.ContainsKey("restriction"))
+                {
+                    var tr = new RoadGraph.TurnRestriction { Kind = RoadGraph.TurnKind.None };
+                    foreach (OsmMember mmTr in rel.Members ?? new List<OsmMember>())
+                        if (mmTr.Type == "way")
+                        {
+                            if (mmTr.Role == "from") tr.FromWay = mmTr.Ref;
+                            else if (mmTr.Role == "to") tr.ToWay = mmTr.Ref;
+                        }
+                    tr.Kind = rel.Tags.GetValueOrDefault("restriction") switch
+                    {
+                        "no_left_turn" => RoadGraph.TurnKind.NoLeft,
+                        "no_right_turn" => RoadGraph.TurnKind.NoRight,
+                        "no_straight_on" => RoadGraph.TurnKind.NoStraight,
+                        "no_u_turn" => RoadGraph.TurnKind.NoUTurn,
+                        _ => RoadGraph.TurnKind.None,
+                    };
+                    if (tr.FromWay != 0 && tr.ToWay != 0 && tr.Kind != RoadGraph.TurnKind.None)
+                        res.Restrictions.Add(tr);
+                }
                 EmitRestrictionSign(rel, wayById, viaPos, frame, extent,
                     grid, barAcc, res, stackR);
                 continue;
@@ -2865,7 +2904,13 @@ void fragment() {
         res.Vertices = bAcc.VertCount + rAcc.VertCount + wAcc.VertCount +
             lAcc.VertCount + barAcc.VertCount;
         if (LivingCity.Enabled && trafficSegs.Count > 0)
+        {
             res.TrafficPaths = LivingCity.BuildTrafficPaths(trafficSegs, stopNodes);
+            // Ф17.2: исходные сегменты (до мержа цепочек) + узлы управления
+            res.TrafficSegmentsRaw = trafficSegs;
+            res.TrafficSignalNodes = signalNodes;
+            res.TrafficStopNodes = stopSignNodes;
+        }
         if (LivingCity.PedsEnabled && pedSegs.Count > 0)
             res.PedPaths = LivingCity.BuildPedestrianPaths(pedSegs, pedSignals);
         if (PublicTransit.Enabled)

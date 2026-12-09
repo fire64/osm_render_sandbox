@@ -59,6 +59,9 @@ public partial class Main : Node3D
     private readonly bool _player = PlayerAgentNode.Enabled;
     private PlayerAgentNode _agent;
     private Label _playerHints;
+    // Ф17.2: CI-прогон симуляции — автоквит через N секунд (GOR_QUIT_AFTER)
+    private readonly float _quitAfter = (float)EnvD("GOR_QUIT_AFTER", 0.0);
+    private float _quitTimer;
     // --- Ф12.1: автоматическая подгрузка локаций при движении камеры ---
     private readonly bool _streamEnabled = EnvS("GOR_STREAM", EnvS("GOR_FLY", "1")) == "1";
     // --- Ф16.1: неблокирующая загрузка тайлов (фон: декод/геометрия/кеш,
@@ -1203,7 +1206,7 @@ public partial class Main : Node3D
             _playerHints.Visible = true;
             hud.AddChild(_playerHints);
         }
-        if (_fly)
+        if (_fly && EnvS("GOR_MINIMAP", "1") == "1")
         {
             _miniMap = new MiniMap(_cacheDirRef, LoadTokens());
             hud.AddChild(_miniMap);
@@ -1809,6 +1812,18 @@ public partial class Main : Node3D
     /// <summary>Живой HUD полёта: скорость, высота над рельефом, гео-координаты камеры.</summary>
     public override void _Process(double delta)
     {
+        // Ф17.2: автоквит для CI-прогонов симуляции (GOR_QUIT_AFTER=секунд)
+        if (_quitAfter > 0f)
+        {
+            _quitTimer += (float)delta;
+            if (_quitTimer >= _quitAfter)
+            {
+                GD.Print($"[ci] GOR_QUIT_AFTER({_quitAfter:F0} с) — штатный выход");
+                GetTree().Quit();
+                return;
+            }
+        }
+
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
             return;
 
@@ -4873,6 +4888,176 @@ public partial class Main : Node3D
         Check("Ф17.1: руль работает (курс меняется)",
             MathF.Abs(paCar2.Heading - MathF.PI) > 0.15f ? 1 : 0, 1, 0.1);
         OsmMeshBuilder.CollectFootprints = false;
+
+        // Ф17.2 (v0.87): RoadGraph + TrafficSim v1 — фазы, граф, манёвры, сим
+        bool gNS0 = RoadGraph.IsGreen(new RoadGraph.Junction { PhaseOffset = 0f }, true, 0f);
+        bool gNS1 = RoadGraph.IsGreen(new RoadGraph.Junction { PhaseOffset = 0f }, true, 20f);
+        bool gEW0 = RoadGraph.IsGreen(new RoadGraph.Junction { PhaseOffset = 0f }, false, 0f);
+        bool gEW1 = RoadGraph.IsGreen(new RoadGraph.Junction { PhaseOffset = 0f }, false, 42f);
+        Check("Ф17.2: фаза NS зелёная в окне, EW красная",
+            gNS0 && gNS1 && !gEW0 && gEW1 ? 1 : 0, 1, 0.1);
+        bool clash = false;
+        for (float t = 0f; t < RoadGraph.Cycle; t += 0.25f)
+        {
+            var j = new RoadGraph.Junction { PhaseOffset = 17.3f };
+            if (RoadGraph.IsGreen(j, true, t) && RoadGraph.IsGreen(j, false, t))
+                clash = true;
+        }
+        Check("Ф17.2: за цикл нет зелёного обеим группам сразу", clash ? 0 : 1, 1, 0.1);
+
+        // Плюс-перекрёсток: 4 рукава (W/E WayId 100, N/S WayId 200),
+        // все заканчиваются в центре (30,30), светофор там же
+        var segW = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(0, 0, 30), new Vector3(30, 0, 30) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segW.WayId = 100;
+        var segE = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(30, 0, 30), new Vector3(60, 0, 30) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segE.WayId = 100;
+        var segN = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(30, 0, 0), new Vector3(30, 0, 30) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segN.WayId = 200;
+        var segS = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(30, 0, 30), new Vector3(30, 0, 60) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segS.WayId = 200;
+        var plusSegs = new List<LivingCity.TrafficSegment> { segW, segE, segN, segS };
+        var plusGraph = RoadGraph.Build(plusSegs,
+            new List<Vector3> { new(30, 0, 30) }, null, null);
+        Check("Ф17.2: плюс-перекрёсток — 1 узел, светофор, 8 звеньев",
+            plusGraph.Junctions.Count == 1 && plusGraph.Junctions[0].Signalized &&
+            plusGraph.Links.Count == 8 ? 1 : 0, 1, 0.1);
+        bool noUTurn = true;
+        int rights = 0, lefts = 0;
+        foreach (var l in plusGraph.Links)
+        {
+            if (l.To == null) continue; // входящие в узел: у них есть Turns
+            if (l.Turns.Count != 3) noUTurn = false; // прямо+право+лево, разворота нет
+            foreach (var t in l.Turns)
+            {
+                if (MathF.Abs(t.Weight - 0.5f) < 0.01f) rights++;
+                if (MathF.Abs(t.Weight - 0.35f) < 0.01f) lefts++;
+            }
+        }
+        Check("Ф17.2: повороты — по 3 на линк, разворота нет, право/лево разведены",
+            noUTurn && rights == 4 && lefts == 4 ? 1 : 0, 1, 0.1);
+
+        // Restriction: цепочка E(-60..0) A(0..60) D(60..120) — узлы на 0 и 60;
+        // no_straight_on from A(100) to D(200) отсекает прямой проезд
+        var segA2 = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(0, 0, 30), new Vector3(60, 0, 30) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segA2.WayId = 100;
+        var segD = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(60, 0, 30), new Vector3(120, 0, 30) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segD.WayId = 200;
+        var segW2 = new LivingCity.TrafficSegment(LivingCity.TrafficKind.Car,
+            new[] { new Vector3(-60, 0, 30), new Vector3(0, 0, 30) }, 12f, 2.0f, false,
+            new[] { 2.0f }, new[] { 2.0f });
+        segW2.WayId = 100;
+        var chainGraph = RoadGraph.Build(
+            new List<LivingCity.TrafficSegment> { segW2, segA2, segD }, null, null,
+            new List<RoadGraph.TurnRestriction>
+            {
+                new() { FromWay = 100, ToWay = 200, Kind = RoadGraph.TurnKind.NoStraight },
+            });
+        var incA2 = chainGraph.Links.Find(l => l.To != null &&
+            MathF.Abs(l.To.Pos.X - 60f) < 2f && l.WayId == 100);
+        bool restrBlocked = false;
+        if (incA2 != null)
+            foreach (var t in incA2.Turns)
+                if (t.Target.WayId == 200 && t.Forbidden) restrBlocked = true;
+        Check("Ф17.2: restriction no_straight_on отсекает манёвр",
+            restrBlocked ? 1 : 0, 1, 0.1);
+
+        // Симуляция 30 с (8 машин, 2 на каждый подход): без столкновений и
+        // взаимных блокировок; детерминизм повторного прогона
+        List<Vector3> SimRun()
+        {
+            var sim = new List<LivingCity.CarSimState>();
+            uint seed = 777u;
+            var incLinks = plusGraph.Links.FindAll(l => l.To != null);
+            for (int c = 0; c < 8; c++)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                var st = new LivingCity.CarSimState
+                { Rng = seed, Link = incLinks[c % incLinks.Count],
+                  Dist = 8f + (c / incLinks.Count) * 11f };
+                st.Driver = 0.85f + (st.Rng >> 9) / 8388608f * 0.3f;
+                st.Pos = RoadGraph.SampleLane(st.Link, st.Dist, out st.Fwd);
+                sim.Add(st);
+            }
+            for (int i = 0; i < 300; i++)
+            {
+                float time = i * 0.1f;
+                foreach (var st2 in sim)
+                    LivingCity.StepCarSim(0.1f, st2, sim, plusGraph, time);
+            }
+            var fin = new List<Vector3>();
+            foreach (var st2 in sim) fin.Add(st2.Pos);
+            return fin;
+        }
+        var run1 = SimRun();
+        var run2 = SimRun();
+        bool nan = false, coll = false, stuck = false;
+        for (int a = 0; a < run1.Count; a++)
+        {
+            if (run1[a] != run2[a]) { nan = true; break; } // детерминизм (точный)
+        }
+        var simFull = new List<LivingCity.CarSimState>();
+        float collT = -1f, worstStuck = 0f;
+        {
+            uint seed = 777u;
+            var incLinks = plusGraph.Links.FindAll(l => l.To != null);
+            for (int c = 0; c < 8; c++)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                var st = new LivingCity.CarSimState
+                { Rng = seed, Link = incLinks[c % incLinks.Count],
+                  Dist = 8f + (c / incLinks.Count) * 11f };
+                st.Driver = 0.85f + (st.Rng >> 9) / 8388608f * 0.3f;
+                st.Pos = RoadGraph.SampleLane(st.Link, st.Dist, out st.Fwd);
+                simFull.Add(st);
+            }
+            for (int i = 0; i < 300; i++)
+            {
+                float time = i * 0.1f;
+                foreach (var st2 in simFull)
+                    LivingCity.StepCarSim(0.1f, st2, simFull, plusGraph, time);
+                for (int a = 0; a < simFull.Count; a++)
+                    for (int b = a + 1; b < simFull.Count; b++)
+                        if (simFull[a].Pos.DistanceSquaredTo(simFull[b].Pos) < 1.44f)
+                        {
+                            coll = true;
+                            if (collT < 0)
+                            {
+                                collT = time;
+                                Console.WriteLine(
+                                    $"[dbg-sim] столкновение t={time:F1}: A {simFull[a].Pos} " +
+                                    $"link#{plusGraph.Links.IndexOf(simFull[a].Link)} " +
+                                    $"D={simFull[a].Dist:F2} Sp={simFull[a].Speed:F2} " +
+                                    $"trav={simFull[a].InJunction} " +
+                                    $"| B {simFull[b].Pos} " +
+                                    $"link#{plusGraph.Links.IndexOf(simFull[b].Link)} " +
+                                    $"D={simFull[b].Dist:F2} Sp={simFull[b].Speed:F2} " +
+                                    $"trav={simFull[b].InJunction}");
+                            }
+                        }
+                foreach (var st2 in simFull)
+                {
+                    if (st2.StuckTime > worstStuck) worstStuck = st2.StuckTime;
+                    if (st2.StuckTime > 25f) stuck = true;
+                }
+            }
+            if (worstStuck > 1f)
+                Console.WriteLine($"[dbg-sim] худший StuckTime={worstStuck:F1} с");
+        }
+        Check("Ф17.2: 8 машин 30 с — без столкновений и блокировок",
+            !coll && !stuck && !nan ? 1 : 0, 1, 0.1);
+        Check("Ф17.2: детерминизм — два прогона совпадают точно", nan ? 0 : 1, 1, 0.1);
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.
