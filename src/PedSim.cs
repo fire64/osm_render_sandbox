@@ -1,0 +1,378 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+
+namespace GodotOsmRender;
+
+/// <summary>
+/// Граф тротуаров (Ф17.3 M2 v0.88, GDD §4.4): узлы — точки пешеходных путей
+/// (квантование 2 м), рёбра — сегменты путей, переходы — узлы рядом с
+/// highway=crossing/traffic_signals. Маршруты — Дейкстра по длине. Чистый
+/// (без Godot-сцены) — самотест зовёт напрямую.
+/// </summary>
+public sealed class PedGraph
+{
+    public List<Vector3> Nodes = new();
+    public List<(int A, int B, float Len)> Edges = new();
+    public List<int>[] Adj = Array.Empty<List<int>>();
+    public bool[] IsCrossing = Array.Empty<bool>();  // узел у перехода
+    public bool[] Signalized = Array.Empty<bool>();  // у перехода есть светофор
+
+    private const float Snap = 2f;          // квантование точек путей
+    private const float CrossRadius = 7f;   // переход близко к узлу
+    private const float SignalRadius = 16f; // светофор близко к переходу
+
+    public static PedGraph Build(List<LivingCity.TrafficPath> paths,
+        List<Vector3> crossings, List<Vector3> signals)
+    {
+        var g = new PedGraph();
+        if (paths == null || paths.Count == 0) return g;
+
+        var cell2node = new Dictionary<(int, int), int>();
+        int NodeFor(Vector3 p)
+        {
+            var key = ((int)MathF.Floor(p.X / Snap), (int)MathF.Floor(p.Z / Snap));
+            if (cell2node.TryGetValue(key, out int idx)) return idx;
+            idx = g.Nodes.Count;
+            g.Nodes.Add(p);
+            cell2node[key] = idx;
+            return idx;
+        }
+
+        var edgeSet = new HashSet<(int, int)>();
+        foreach (var path in paths)
+        {
+            if (path.Points is not { Length: >= 2 }) continue;
+            for (int i = 0; i < path.Points.Length - 1; i++)
+            {
+                int a = NodeFor(path.Points[i]);
+                int b = NodeFor(path.Points[i + 1]);
+                if (a == b) continue;
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                if (!edgeSet.Add(key)) continue;
+                g.Edges.Add((a, b, g.Nodes[a].DistanceTo(g.Nodes[b])));
+            }
+        }
+
+        int n = g.Nodes.Count;
+        g.Adj = new List<int>[n];
+        for (int i = 0; i < n; i++) g.Adj[i] = new List<int>();
+        foreach (var (a, b, _) in g.Edges)
+        {
+            g.Adj[a].Add(b);
+            g.Adj[b].Add(a);
+        }
+
+        g.IsCrossing = new bool[n];
+        g.Signalized = new bool[n];
+        for (int i = 0; i < n; i++)
+        {
+            if (crossings != null)
+                foreach (var c in crossings)
+                    if (c.DistanceSquaredTo(g.Nodes[i]) < CrossRadius * CrossRadius)
+                    { g.IsCrossing[i] = true; break; }
+            if (g.IsCrossing[i] && signals != null)
+                foreach (var s in signals)
+                    if (s.DistanceSquaredTo(g.Nodes[i]) < SignalRadius * SignalRadius)
+                    { g.Signalized[i] = true; break; }
+        }
+        return g;
+    }
+
+    /// <summary>Ближайший узел графа (линейный поиск).</summary>
+    public int NearestNode(Vector3 p)
+    {
+        int best = -1;
+        float bestSq = float.MaxValue;
+        for (int i = 0; i < Nodes.Count; i++)
+        {
+            float sq = Nodes[i].DistanceSquaredTo(p);
+            if (sq < bestSq) { bestSq = sq; best = i; }
+        }
+        return best;
+    }
+
+    /// <summary>Дейкстра: узлы маршрута от from до to (включительно) или null.</summary>
+    public List<int> Route(int from, int to)
+    {
+        int n = Nodes.Count;
+        if (from < 0 || to < 0 || from >= n || to >= n || from == to)
+            return from == to ? new List<int> { from } : null;
+        var dist = new float[n];
+        var prev = new int[n];
+        var done = new bool[n];
+        for (int i = 0; i < n; i++) { dist[i] = float.MaxValue; prev[i] = -1; }
+        dist[from] = 0f;
+        for (; ; )
+        {
+            int u = -1;
+            float best = float.MaxValue;
+            for (int i = 0; i < n; i++)
+                if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+            if (u < 0 || u == to) break;
+            done[u] = true;
+            foreach (int v in Adj[u])
+            {
+                if (done[v]) continue;
+                float len = EdgeLen(u, v);
+                if (dist[u] + len < dist[v])
+                {
+                    dist[v] = dist[u] + len;
+                    prev[v] = u;
+                }
+            }
+        }
+        if (dist[to] >= float.MaxValue) return null;
+        var route = new List<int>();
+        for (int v = to; v >= 0; v = prev[v]) route.Add(v);
+        route.Reverse();
+        return route;
+    }
+
+    /// <summary>Длина ребра (для движения по маршруту).</summary>
+    public float EdgeLen(int a, int b)
+    {
+        int keyA = Math.Min(a, b), keyB = Math.Max(a, b);
+        foreach (var e in Edges)
+            if (e.A == keyA && e.B == keyB) return e.Len;
+        return 1f;
+    }
+
+    /// <summary>Минимальный положительный сдвиг часов до целевого часа суток.</summary>
+    public static double HoursUntil(double hoursAbs, double hourOfDay)
+    {
+        double cur = hoursAbs % 24.0;
+        double d = (hourOfDay - cur) % 24.0;
+        if (d <= 0) d += 24.0;
+        return d;
+    }
+}
+
+// --- жители: FSM суточного цикла (GDD §4.2/§11.3) --------------------------
+
+public enum ResPhase { Sleep, Home, Walk, AtStop, Work }
+public enum ResProfile { Neat, Hurry, Stroller }   // аккуратист/спешка/гуляка
+public enum ResShift { Morning, Day, Night }        // 06–14 / 14–22 / 22–06
+
+/// <summary>Житель-агент (LOD-B): дом/остановка/работа на графе тротуаров,
+/// профиль, смена, лог-трек приёмки. Механика — без Godot-сцены.</summary>
+public sealed class Resident
+{
+    public int Household;
+    public ResProfile Profile;
+    public ResShift Shift;
+    public int HomeNode = -1, StopNode = -1, WorkNode = -1;
+    public ResPhase Phase = ResPhase.Sleep;
+    public uint Rng;
+
+    public List<int> Route;           // узлы маршрута (текущая прогулка)
+    public int RouteIdx;
+    public float EdgeT;               // пройдено по текущему ребру, м
+    public int WalkGoal;              // 0 = к остановке, 1 = на работу, 2 = домой
+
+    public Vector3 Pos, Fwd = Vector3.Forward;
+    public float Speed = 1.2f;        // м/с (реальное время кадра)
+    public double WakeAbs;            // подъём (абсолютные часы города)
+    public double SleepAbs;           // отбой
+    public double WorkEndAbs;         // конец смены
+    public double WaitTimer;          // ожидание (игровые часы)
+
+    public int VisVariant, VisIdx;    // слот в MultiMesh-группе
+    public string Track = "";         // трек приёмки «дом → остановка → работа → дом»
+    public float LateralOffset;       // боковой сдвиг от оси тротуара
+
+    private const double ShiftLen = 8.0; // длительность смены, игровых часов
+
+    /// <summary>Профиль → домашние дела в игровых часах.</summary>
+    public float WaitHours(ResProfile p) => p switch
+    {
+        ResProfile.Hurry => 0.02f + (Rng >> 8 & 31) / 31f * 0.03f,   // 1.2–2.7 мин
+        ResProfile.Neat => 0.05f + (Rng >> 8 & 31) / 31f * 0.07f,    // 3–7 мин
+        _ => 0.08f + (Rng >> 8 & 31) / 31f * 0.15f,                  // 5–14 мин
+    };
+
+    /// <summary>Часы суток для трека (0–24).</summary>
+    public double Tod(double hoursAbs) => hoursAbs % 24.0;
+}
+
+/// <summary>
+/// Шаг жителя (чистая функция): FSM «сплю → дома → в пути → на остановке →
+/// на работе → домой». hoursAbs — монотонные часы города (с дельтой от неба);
+/// таймеры идут в игровых часах (согласовано с небом/HUD), движение — в
+/// реальных секундах кадра. mustWait(узел) — переход закрыт (подставляет
+/// LivingCity: общая фаза с авто / машины в 8 м).
+/// </summary>
+public static class PedSim
+{
+    private const double ShiftLen = 8.0; // длительность смены, игровых часов
+
+    // Накопительные счётчики приёмки («пик виден» количественно)
+    public static int ArrivedStops, ArrivedWork, ArrivedHome, CrossingWaits;
+
+    public static void ResetStats()
+    {
+        ArrivedStops = 0; ArrivedWork = 0; ArrivedHome = 0; CrossingWaits = 0;
+    }
+
+    public static void StepResident(float dt, double dtHours, Resident r,
+        PedGraph graph, double hoursAbs, Func<int, bool> mustWait)
+    {
+        switch (r.Phase)
+        {
+            case ResPhase.Sleep:
+                if (hoursAbs >= r.WakeAbs)
+                {
+                    r.Phase = ResPhase.Home;
+                    r.WalkGoal = 0;
+                    r.Rng = r.Rng * 1664525u + 1013904223u;
+                    r.WaitTimer = r.WaitHours(r.Profile);
+                    r.Track += $"home@{r.Tod(hoursAbs):F1} ";
+                }
+                break;
+
+            case ResPhase.Home:
+                r.WaitTimer -= dtHours;
+                double tod = hoursAbs % 24.0;
+                if (r.WaitTimer <= 0 && (tod >= 22.5 || tod < 5.5))
+                {
+                    // ночной отбой — до подъёма своей смены
+                    r.Phase = ResPhase.Sleep;
+                    r.WakeAbs = hoursAbs +
+                        PedGraph.HoursUntil(hoursAbs, WakeHourOfDay(r));
+                    break;
+                }
+                if (r.WaitTimer <= 0)
+                {
+                    r.Route = graph.Route(r.HomeNode,
+                        r.WalkGoal == 1 ? r.WorkNode
+                            : r.WalkGoal == 2 ? r.HomeNode : r.StopNode);
+                    if (r.Route is { Count: >= 2 })
+                    {
+                        r.Phase = ResPhase.Walk;
+                        r.RouteIdx = 0;
+                        r.EdgeT = 0f;
+                        r.Track += $"out@{r.Tod(hoursAbs):F1} ";
+                    }
+                    else
+                    {
+                        r.WaitTimer = 0.5; // дом отрезан от графа: час до повтора
+                    }
+                }
+                break;
+
+            case ResPhase.Walk:
+                StepWalk(dt, dtHours, r, graph, hoursAbs, mustWait);
+                break;
+
+            case ResPhase.AtStop:
+                r.WaitTimer -= dtHours;
+                if (r.WaitTimer <= 0)
+                {
+                    // v1 (M3 заменит на автобус): «не дождался» — пешком к работе
+                    r.Route = graph.Route(r.StopNode, r.WorkNode);
+                    if (r.Route is { Count: >= 2 })
+                    {
+                        r.Phase = ResPhase.Walk;
+                        r.RouteIdx = 0;
+                        r.EdgeT = 0f;
+                        r.WalkGoal = 1;
+                        r.Track += $"walk2work@{r.Tod(hoursAbs):F1} ";
+                    }
+                    else r.WaitTimer = 0.5;
+                }
+                break;
+
+            case ResPhase.Work:
+                if (hoursAbs >= r.WorkEndAbs)
+                {
+                    r.Route = graph.Route(r.WorkNode, r.HomeNode);
+                    if (r.Route is { Count: >= 2 })
+                    {
+                        r.Phase = ResPhase.Walk;
+                        r.RouteIdx = 0;
+                        r.EdgeT = 0f;
+                        r.WalkGoal = 2;
+                        r.Track += $"home-bound@{r.Tod(hoursAbs):F1} ";
+                    }
+                    else r.WorkEndAbs += 0.5; // нет пути — «переработка»
+                }
+                break;
+        }
+    }
+
+    private static double WakeHourOfDay(Resident r) => r.Shift switch
+    {
+        ResShift.Morning => 6.2,
+        ResShift.Day => 7.5,
+        _ => 20.4, // ночная смена
+    };
+
+    private static void StepWalk(float dt, double dtHours, Resident r,
+        PedGraph graph, double hoursAbs, Func<int, bool> mustWait)
+    {
+        if (r.Route == null || r.RouteIdx + 1 >= r.Route.Count)
+        {
+            Arrive(r, hoursAbs);
+            return;
+        }
+        // переход закрыт → стоим на узле
+        if (r.EdgeT <= 0.01f && mustWait(r.Route[r.RouteIdx]))
+            return;
+
+        int a = r.Route[r.RouteIdx];
+        int b = r.Route[r.RouteIdx + 1];
+        float len = MathF.Max(graph.EdgeLen(a, b), 0.5f);
+        r.EdgeT += r.Speed * dt;
+        if (r.EdgeT >= len)
+        {
+            r.RouteIdx++;
+            r.EdgeT = 0f;
+            if (r.RouteIdx + 1 >= r.Route.Count)
+            {
+                r.Pos = graph.Nodes[r.Route[^1]];
+                Arrive(r, hoursAbs);
+                return;
+            }
+            a = r.Route[r.RouteIdx];
+            b = r.Route[r.RouteIdx + 1];
+        }
+        var pa = graph.Nodes[a];
+        var pb = graph.Nodes[b];
+        var dir = pb - pa;
+        dir.Y = 0;
+        float t = Math.Clamp(r.EdgeT / MathF.Max(graph.EdgeLen(a, b), 0.5f), 0f, 1f);
+        var fwd = dir.LengthSquared() > 1e-6f ? dir.Normalized() : Vector3.Forward;
+        var right = new Vector3(-fwd.Z, 0f, fwd.X);
+        r.Pos = pa.Lerp(pb, t) + right * r.LateralOffset;
+        r.Fwd = fwd;
+    }
+
+    private static void Arrive(Resident r, double hoursAbs)
+    {
+        r.Route = null;
+        switch (r.WalkGoal)
+        {
+            case 0: // дошёл до остановки
+                r.Phase = ResPhase.AtStop;
+                r.Rng = r.Rng * 1664525u + 1013904223u;
+                r.WaitTimer = 0.03 + (r.Rng >> 8 & 63) / 63f * 0.06; // 2–5.5 мин
+                r.Track += $"stop@{r.Tod(hoursAbs):F1} ";
+                ArrivedStops++;
+                break;
+            case 1: // на работе
+                r.Phase = ResPhase.Work;
+                r.WorkEndAbs = hoursAbs + ShiftLen;
+                r.Track += $"work@{r.Tod(hoursAbs):F1} ";
+                ArrivedWork++;
+                break;
+            default: // дома
+                r.Phase = ResPhase.Home;
+                r.WalkGoal = 0;
+                r.Rng = r.Rng * 1664525u + 1013904223u;
+                r.WaitTimer = r.WaitHours(r.Profile);
+                r.Track += $"home@{r.Tod(hoursAbs):F1} ";
+                ArrivedHome++;
+                break;
+        }
+    }
+}

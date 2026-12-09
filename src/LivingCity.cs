@@ -715,7 +715,7 @@ public static partial class LivingCity
     };
 
     public static LivingCityNode Mount(OsmMeshBuilder.Result res, Node parent,
-        bool night)
+        bool night, double cityHours = 12.0)
     {
         if (res == null || parent == null) return null;
 
@@ -728,7 +728,7 @@ public static partial class LivingCity
                        (res.PedHangouts is { Count: > 0 }));
         if (!hasTraffic && !hasProps && !hasPeds) return null;
 
-        var node = new LivingCityNode { Name = "living_city" };
+        var node = new LivingCityNode { Name = "living_city", CityHours = cityHours };
         node.Initialize(res, night);
         parent.AddChild(node);
 
@@ -1173,7 +1173,226 @@ public static partial class LivingCity
             }
 
             InitPedestrians(res);
+            InitResidents(res);
             Step(0f);
+        }
+
+        // --- Ф17.3 (v0.88): жители (HouseholdGen + PedSim) ---------------------
+
+        /// <summary>Часы города (0–24, идёт с неба/GOR_DAYTIME) — задаёт Main.</summary>
+        public double CityHours { get; set; } = 12.0;
+
+        private PedGraph PedNet;
+        private List<Resident> _residents;
+        private readonly List<(MultiMesh Mm, List<Resident> List)> _resGroups = new();
+        private double _hoursAbs;              // монотонные часы города
+        private double _lastCityHours = double.NaN;
+        private float _resMetricTimer;
+        private float _resTrackTimer;
+        private int _households, _apartments, _populationEstimate;
+
+        public int ResidentCount => _residents?.Count ?? 0;
+
+        private void InitResidents(OsmMeshBuilder.Result res)
+        {
+            int budget = EnvInt("GOR_CITY_PED_B", 80);
+            if (budget <= 0 || res.PedPaths is not { Count: > 0 }) return;
+
+            PedNet = PedGraph.Build(res.PedPaths, res.PedCrossingNodes,
+                res.TrafficSignalNodes);
+            if (PedNet.Nodes.Count == 0) return;
+
+            var busStops = new List<Vector3>();
+            if (res.PedHangouts != null)
+                foreach (var ho in res.PedHangouts)
+                    if (ho.Kind == PedHangoutKind.BusStop)
+                        busStops.Add(ho.Pos);
+
+            uint seed = 20261209u;
+            int repres = EnvInt("GOR_CITY_REPR", 12);
+            _hoursAbs = CityHours;
+            _residents = HouseholdGen.Generate(res.ResidentialSites, PedNet,
+                busStops, seed, budget, _hoursAbs, (float)(_hoursAbs % 24.0),
+                repres, out _households, out _apartments, out _populationEstimate);
+            if (_residents.Count == 0) return;
+
+            // 4 варианта мешей пешеходов (как у ходячих) — группы жителей
+            for (int v = 0; v < 4; v++)
+            {
+                var list = new List<Resident>();
+                for (int i = 0; i < _residents.Count; i++)
+                    if ((i & 3) == v)
+                    {
+                        _residents[i].VisVariant = v;
+                        _residents[i].VisIdx = list.Count;
+                        list.Add(_residents[i]);
+                    }
+                if (list.Count == 0) continue;
+                var mesh = GetPedestrianMesh(v);
+                if (mesh == null) continue;
+                var mm = new MultiMesh
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    UseColors = true,
+                    Mesh = mesh,
+                    InstanceCount = list.Count,
+                };
+                for (int i = 0; i < list.Count; i++)
+                {
+                    uint hc = (uint)((i * 2246822519u) + (uint)v * 59u + 7u);
+                    mm.SetInstanceColor(i, PedJacketPalette[hc % (uint)PedJacketPalette.Length]);
+                    // старт: спят дома (скрыты) — позиция дома
+                    mm.SetInstanceTransform(i, new Transform3D(
+                        new Basis(new Vector3(0.001f, 0, 0), new Vector3(0, 0.001f, 0),
+                            new Vector3(0, 0, 0.001f)),
+                        PedNet.Nodes[list[i].HomeNode] + Vector3.Up * 1.2f));
+                }
+                AddChild(new MultiMeshInstance3D
+                {
+                    Name = $"residents_{v}",
+                    Multimesh = mm,
+                    VisibilityRangeEnd = 420f,
+                });
+                _resGroups.Add((mm, list));
+            }
+
+            int crossings = 0;
+            foreach (bool c in PedNet.IsCrossing) if (c) crossings++;
+            GD.Print($"[city-residents] v1: зданий {res.ResidentialSites?.Count ?? 0}, " +
+                     $"домохозяйств {_households}, квартир {_apartments}, " +
+                     $"жителей {_residents.Count} (население ~{_populationEstimate / 1000} тыс), " +
+                     $"узлов графа {PedNet.Nodes.Count}, переходов {crossings}, " +
+                     $"остановок {busStops.Count}, старт CityHours={CityHours:F2} " +
+                     $"(GOR_DAYTIME={System.Environment.GetEnvironmentVariable("GOR_DAYTIME") ?? "—"})");
+        }
+
+        /// <summary>Переход закрыт для жителя? (светофор — общая фаза с авто;
+        /// нерегулируемый — машины симуляции рядом.)</summary>
+    private bool PedMustWait(int node)
+    {
+        if (PedNet == null || !PedNet.IsCrossing[node]) return false;
+        var p = PedNet.Nodes[node];
+        if (PedNet.Signalized[node] && Graph != null)
+        {
+            // ближайший сигнальный перекрёсток RoadGraph — общая фаза
+            RoadGraph.Junction best = null;
+            float bestSq = 40f * 40f;
+            foreach (var cand in Graph.Junctions)
+            {
+                if (!cand.Signalized) continue;
+                float sq = cand.Pos.DistanceSquaredTo(p);
+                if (sq < bestSq) { bestSq = sq; best = cand; }
+            }
+            if (best != null)
+            {
+                // идти можно, когда дороге у перехода КРАСНЫЙ
+                bool wait = RoadGraph.IsGreen(best, RoadGroupAt(p), _simTime);
+                if (wait) PedSim.CrossingWaits++;
+                return wait;
+            }
+            return false;
+        }
+        if (_simCars != null)
+            foreach (var c in _simCars)
+                if (!c.InJunction && c.Pos.DistanceSquaredTo(p) < 64f)
+                {
+                    PedSim.CrossingWaits++;
+                    return true;
+                }
+        return false;
+    }
+
+        /// <summary>Группа дороги у точки перехода (N–S / E–W) — по ближайшему
+        /// сегменту полосного звена RoadGraph.</summary>
+        private bool RoadGroupAt(Vector3 p)
+        {
+            if (Graph == null) return false;
+            float bestSq = float.MaxValue;
+            bool ns = false;
+            foreach (var l in Graph.Links)
+            {
+                var pts = l.Points;
+                for (int i = 0; i + 1 < pts.Length; i++)
+                {
+                    float sq = pts[i].DistanceSquaredTo(p);
+                    if (sq < bestSq)
+                    {
+                        bestSq = sq;
+                        var d = pts[i + 1] - pts[i];
+                        ns = MathF.Abs(d.Z) >= MathF.Abs(d.X);
+                    }
+                }
+            }
+            return ns;
+        }
+
+        private void StepResidents(float dt)
+        {
+            if (_residents == null || _residents.Count == 0) return;
+
+            // дельта игровых часов: при авто-времени — от неба; при статичном
+            // небе — виртуальный ход 1 реальная секунда = 1 игровая минута (GDD §11.3),
+            // чтобы жители жили и на эталонных прогонах с фиксированным светом
+            double dtH = 0.0;
+            if (!double.IsNaN(_lastCityHours))
+            {
+                dtH = CityHours - _lastCityHours;
+                if (dtH < -1.0) dtH += 24.0;
+                if (dtH < 0.0 || dtH > 6.0) dtH = 0.0; // скачок пресета — без шага
+            }
+            if (dtH <= 0.0) dtH = dt / 60.0;
+            _lastCityHours = CityHours;
+            _hoursAbs += dtH;
+
+            foreach (var r in _residents)
+                PedSim.StepResident(dt, dtH, r, PedNet, _hoursAbs, PedMustWait);
+
+            foreach (var (mm, list) in _resGroups)
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var r = list[i];
+                    if (r.Phase == ResPhase.Sleep)
+                    {
+                        mm.SetInstanceTransform(r.VisIdx, new Transform3D(
+                            new Basis(new Vector3(0.001f, 0, 0), new Vector3(0, 0.001f, 0),
+                                new Vector3(0, 0, 0.001f)),
+                            PedNet.Nodes[r.HomeNode] + Vector3.Up * 1.2f));
+                        continue;
+                    }
+                    var pos = r.Pos + Vector3.Up * 0.02f;
+                    if (r.Phase == ResPhase.Walk)
+                        pos.Y += MathF.Abs(MathF.Sin(_time * 6.5f + i)) * 0.035f;
+                    mm.SetInstanceTransform(r.VisIdx,
+                        new Transform3D(BuildVehicleBasis(r.Fwd), pos));
+                }
+
+            // Метрики жителей (GOR_CITY_METRICS=1): фазы/трек приёмки
+            _resMetricTimer += dt;
+            if (_resMetricTimer >= 10f)
+            {
+                _resMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable("GOR_CITY_METRICS") == "1")
+                {
+                    int sleep = 0, home = 0, walk = 0, stop = 0, work = 0;
+                    foreach (var r in _residents)
+                        switch (r.Phase)
+                        {
+                            case ResPhase.Sleep: sleep++; break;
+                            case ResPhase.Home: home++; break;
+                            case ResPhase.Walk: walk++; break;
+                            case ResPhase.AtStop: stop++; break;
+                            case ResPhase.Work: work++; break;
+                        }
+                    GD.Print($"[city-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"спят {sleep}, дома {home}, в пути {walk}, " +
+                             $"на остановках {stop}, на работе {work} " +
+                             $"(жителей {_residents.Count}) | прибытий: " +
+                             $"ост. {PedSim.ArrivedStops}, работа {PedSim.ArrivedWork}, " +
+                             $"дом {PedSim.ArrivedHome}, ожиданий переходов " +
+                             $"{PedSim.CrossingWaits}");
+                    GD.Print($"[city-track] житель №0: {_residents[0].Track}");
+                }
+            }
         }
 
         private int SpawnVehicles(List<TrafficPath> allPaths, TrafficKind kind,
@@ -1424,6 +1643,7 @@ public static partial class LivingCity
             }
 
             StepPedestrians(dt);
+            StepResidents(dt);
 
             for (int i = 0; i < _wheels.Count; i++)
                 _wheels[i].Rotation = new Vector3(0f, 0f, _time * 0.14f);

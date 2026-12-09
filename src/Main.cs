@@ -62,6 +62,8 @@ public partial class Main : Node3D
     // Ф17.2: CI-прогон симуляции — автоквит через N секунд (GOR_QUIT_AFTER)
     private readonly float _quitAfter = (float)EnvD("GOR_QUIT_AFTER", 0.0);
     private float _quitTimer;
+    // Ф17.3 (v0.88): живой слой города (жители — суточный цикл по часам неба)
+    private LivingCity.LivingCityNode _livingCity;
     // --- Ф12.1: автоматическая подгрузка локаций при движении камеры ---
     private readonly bool _streamEnabled = EnvS("GOR_STREAM", EnvS("GOR_FLY", "1")) == "1";
     // --- Ф16.1: неблокирующая загрузка тайлов (фон: декод/геометрия/кеш,
@@ -513,7 +515,7 @@ public partial class Main : Node3D
             AddOsmNode(osmMeshes.Water, "osm_water", true, initParent);
             AddOsmNode(osmMeshes.Landuse, "osm_landuse", false, initParent);
             AddPoiLayers(osmMeshes.Poi, initParent);
-            LivingCity.Mount(osmMeshes, initParent, Night);
+            _livingCity = LivingCity.Mount(osmMeshes, initParent, Night, _daytimeHour);
             // Ф17.1 (v0.86): игрок-житель поверх города (тело/ТС/камера 3-го лица)
             if (_player)
                 _agent = PlayerAgentNode.Mount(osmMeshes, initParent,
@@ -1823,6 +1825,9 @@ public partial class Main : Node3D
                 return;
             }
         }
+
+        // Ф17.3: часы города для суточного цикла жителей (источник — время суток)
+        if (_livingCity != null) _livingCity.CityHours = _daytimeHour;
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
             return;
@@ -5058,6 +5063,84 @@ public partial class Main : Node3D
         Check("Ф17.2: 8 машин 30 с — без столкновений и блокировок",
             !coll && !stuck && !nan ? 1 : 0, 1, 0.1);
         Check("Ф17.2: детерминизм — два прогона совпадают точно", nan ? 0 : 1, 1, 0.1);
+
+        // Ф17.3 (v0.88): HouseholdGen + PedSim — жители, граф, фазы, сутки
+        var pedLine = new LivingCity.TrafficPath
+        {
+            Kind = LivingCity.TrafficKind.Car,
+            Points = new Vector3[41],
+            SpeedMps = 1.35f,
+        };
+        for (int i = 0; i <= 40; i++)
+            pedLine.Points[i] = new Vector3(i * 10f, 0f, 0f);
+        pedLine.CumDist = new float[41];
+        for (int i = 1; i <= 40; i++) pedLine.CumDist[i] = i * 10f;
+        pedLine.TotalLen = 400f;
+        var pedGraph = PedGraph.Build(new List<LivingCity.TrafficPath> { pedLine },
+            new List<Vector3> { new(100f, 0f, 0f) },   // переход в узле 10
+            new List<Vector3> { new(100f, 0f, 0f) });  // сигнальный
+        var pedSites = new List<OsmMeshBuilder.ResidentialSite>
+        {
+            new() { Center = new Vector3(2f, 0f, 1f), Levels = 5, Kind = "apartments" },
+            new() { Center = new Vector3(4f, 0f, 2f), Levels = 2, Kind = "house" },
+            new() { Center = new Vector3(6f, 0f, -1f), Levels = 9, Kind = "residential" },
+        };
+        var resA = HouseholdGen.Generate(pedSites, pedGraph,
+            new List<Vector3> { new(200f, 0f, 0f) }, 20261209u, 50, 5.5, 5.5f, 12,
+            out int hhA, out int aptA, out int popA);
+        var resB = HouseholdGen.Generate(pedSites, pedGraph,
+            new List<Vector3> { new(200f, 0f, 0f) }, 20261209u, 50, 5.5, 5.5f, 12,
+            out int hhB, out int aptB, out int popB);
+        bool resDet = resA.Count == resB.Count && hhA == hhB && aptA == aptB;
+        for (int i = 0; i < resA.Count && resDet; i++)
+            resDet = resA[i].HomeNode == resB[i].HomeNode &&
+                     resA[i].WorkNode == resB[i].WorkNode &&
+                     resA[i].Profile == resB[i].Profile &&
+                     resA[i].Shift == resB[i].Shift;
+        bool resOk = resA.Count > 0 && hhA >= 1 && hhA <= 3 && aptA == (5 + 2 + 9) * 2;
+        foreach (var r in resA)
+        {
+            if (r.HomeNode < 0 || r.StopNode < 0) resOk = false;
+            if (pedGraph.Nodes[r.WorkNode].DistanceTo(pedGraph.Nodes[r.HomeNode]) < 300f)
+                resOk = false;
+        }
+        Check("Ф17.3: HouseholdGen — домохозяйства/32 квартиры/работа ≥300 м/детерминизм",
+            resOk && resDet ? 1 : 0, 1, 0.1);
+        var pedRoute = pedGraph.Route(0, 40);
+        Check("Ф17.3: граф тротуаров связен — маршрут 0→40 через остановку",
+            pedRoute is { Count: 41 } && pedRoute[20] == 20 ? 1 : 0, 1, 0.1);
+
+        // Суточный цикл первого жителя: 25 игровых часов (шаг 1/6 с реального,
+        // 1 реальная секунда = 1 игровая минута → dtHours = dt/60); переход в
+        // узле 10 закрыт до 8:00, открыт после
+        var sim1 = resA[0];
+        double hAbs = 5.5;
+        int crossesBlocked = 0, crossingsWaited = 0;
+        for (int step = 0; step < 9500; step++)
+        {
+            float dt = 1f / 6f;
+            double dtHours = dt / 60.0;
+            double tod = hAbs % 24.0;
+            bool closed = tod < 8.0 && tod >= 6.0;
+            int beforeNode = sim1.Route is { Count: > 0 } ? sim1.Route[sim1.RouteIdx] : -1;
+            PedSim.StepResident(dt, dtHours, sim1, pedGraph, hAbs,
+                n => closed && n == 10);
+            if (beforeNode == 10 && closed && sim1.Route != null) crossingsWaited++;
+            if (sim1.Track.Contains("stop@")) { }
+            hAbs += dtHours;
+        }
+        bool cycleOk = sim1.Track.Contains("stop@") &&
+                       sim1.Track.Contains("work@");
+        int hbIdx = sim1.Track.IndexOf("home-bound@");
+        bool returnedHome = hbIdx >= 0 &&
+            sim1.Track.IndexOf("home@", hbIdx + 12) >= 0;
+        if (!cycleOk || !returnedHome)
+            Console.WriteLine($"[dbg-res] фаза={sim1.Phase} shift={sim1.Shift} " +
+                              $"track='{sim1.Track}'");
+        Check("Ф17.3: суточный цикл жителя — дом → остановка → работа → дом",
+            cycleOk && returnedHome ? 1 : 0, 1, 0.1);
+        Check("Ф17.3: переход на общей фазе — ждёт на красном дороге, идёт на зелёном",
+            crossingsWaited > 0 ? 1 : 0, 1, 0.1);
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.

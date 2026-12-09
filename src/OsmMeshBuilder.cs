@@ -32,6 +32,15 @@ namespace GodotOsmRender;
 /// </summary>
 public static class OsmMeshBuilder
 {
+    /// <summary>Ф17.3 (v0.88): жилой сайт — источник домохозяйств HouseholdGen
+    /// (центр контура + этажность + тип; контур не хранится — экономия памяти).</summary>
+    public sealed class ResidentialSite
+    {
+        public Vector3 Center;
+        public int Levels;
+        public string Kind;
+    }
+
     public sealed class Result
     {
         public ArrayMesh Buildings;
@@ -60,6 +69,9 @@ public static class OsmMeshBuilder
         public List<Vector3> TrafficSignalNodes = new();
         public List<Vector3> TrafficStopNodes = new();
         public List<RoadGraph.TurnRestriction> Restrictions = new();
+        // Ф17.3 (v0.88): жилые здания для HouseholdGen (центр, этажность, тип)
+        public List<ResidentialSite> ResidentialSites = new();
+        public List<Vector3> PedCrossingNodes = new();
         public List<ChunkOut> BuildingChunks, RoadChunks, BarrierChunks;
         // Ф16.1: отложенные буферы (GOR_ASYNC_TILE=1) — геометрия собирается
         // в фоновом потоке как чистый C#; ArrayMesh/материалы/POI-прототипы
@@ -2911,6 +2923,8 @@ void fragment() {
             res.TrafficSignalNodes = signalNodes;
             res.TrafficStopNodes = stopSignNodes;
         }
+        // Ф17.3: переходы (traffic_signals + crossing) для пешеходного графа
+        res.PedCrossingNodes = pedSignals;
         if (LivingCity.PedsEnabled && pedSegs.Count > 0)
             res.PedPaths = LivingCity.BuildPedestrianPaths(pedSegs, pedSignals);
         if (PublicTransit.Enabled)
@@ -3458,8 +3472,7 @@ void fragment() {
         // Ф17.1 (v0.86): контур для коллизий игрока — внешнее кольцо; дыры
         // (дворы) тоже стены. building:part скипается: главный контур уже есть.
         if (CollectFootprints && !part && outer.Count >= 3)
-        {
-            var fp = new BuildingFootprint
+        {            var fp = new BuildingFootprint
             {
                 Points = new Vector2[vn],
                 BaseY = baseY,
@@ -3482,6 +3495,23 @@ void fragment() {
                         hf.Points[i] = new Vector2((float)h[i].X, (float)h[i].Z);
                     res.Footprints.Add(hf);
                 }
+        }
+        // Ф17.3 (v0.88): жилые сайты для HouseholdGen — центр/этажность/тип
+        // (сбор без гейта: список точек+чисел, память копеечная)
+        if (!part && outer.Count >= 3 &&
+            tags.GetValueOrDefault("building") is string rbld &&
+            (rbld == "apartments" || rbld == "house" || rbld == "residential" ||
+             rbld == "terrace" || rbld == "detached" || rbld == "semidetached_house"))
+        {
+            int levels = int.TryParse(tags.GetValueOrDefault("building:levels"),
+                out int lv) && lv > 0 ? Math.Min(lv, 16)
+                : Math.Max(1, (int)(spec.Height / 3.2f));
+            res.ResidentialSites.Add(new ResidentialSite
+            {
+                Center = new Vector3((float)cx, baseY, (float)cz),
+                Levels = levels,
+                Kind = rbld,
+            });
         }
         // Культовое здание без height/levels: стены собора много выше
         // бытового дефолта 5 м — иначе барабаны с min_height «висят».
