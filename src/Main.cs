@@ -5237,6 +5237,76 @@ public partial class Main : Node3D
             rodeBus && sim2.Phase == ResPhase.Work &&
             TransitSim.BoardedTotal >= 1 ? 1 : 0, 1, 0.1);
 
+        // Ф17.5 (v0.90): EmsSim — события, диспетчер, пожар, розыск
+        EmsSim.ResetStats();
+        var emsUnits = new List<EmsSim.Unit>
+        {
+            new() { Id = 0, Kind = EmsSim.UnitKind.Police, Pos = new Vector3(0, 0, 0) },
+            new() { Id = 1, Kind = EmsSim.UnitKind.Police, Pos = new Vector3(500, 0, 0) },
+            new() { Id = 2, Kind = EmsSim.UnitKind.Firetruck, Pos = new Vector3(100, 0, 0) },
+            new() { Id = 3, Kind = EmsSim.UnitKind.Firetruck, Pos = new Vector3(120, 0, 0) },
+            new() { Id = 4, Kind = EmsSim.UnitKind.Ambulance, Pos = new Vector3(700, 0, 0) },
+        };
+        // драка у бара: ближайший патруль №0 отправлен (детерминизм: ближний Id)
+        var fight = EmsSim.Report(EmsSim.IncKind.Fight, new Vector3(60, 0, 0), 21.5, 0);
+        var sentFight = EmsSim.Dispatch(fight, emsUnits, u => u.Pos);
+        Check("Ф17.5: диспетчер — ближайший патруль отправлен на драку (детерминизм)",
+            sentFight.Count == 1 && sentFight[0].Id == 0 &&
+            sentFight[0].State == EmsSim.UnitState.Dispatched ? 1 : 0, 1, 0.1);
+
+        // пожар: 2 машины (GDD §6.6), гидрант рядом — тушение ×1.5
+        var fire = EmsSim.Report(EmsSim.IncKind.Fire, new Vector3(90, 0, 0), 20.0, 1);
+        fire.HydrantDist = 50f;
+        var sentFire = EmsSim.Dispatch(fire, emsUnits, u => u.Pos);
+        bool fireOk = sentFire.Count == 2;
+        foreach (var u in sentFire)
+        {
+            EmsSim.StepUnit(u, fire, 10f, 100f); // едут
+            fireOk &= u.State == EmsSim.UnitState.Dispatched;
+            EmsSim.StepUnit(u, fire, 10f, 30f);  // прибыли
+            fireOk &= u.State == EmsSim.UnitState.OnScene;
+        }
+        for (int i = 0; i < 20 && !fire.Resolved; i++)
+            foreach (var u in sentFire)
+                EmsSim.StepUnit(u, fire, 10f, 30f); // тушат с гидрантом (300/15)
+        Check("Ф17.5: пожар → 2 машины → тушение с гидрантом ×1.5 → потушено",
+            fireOk && fire.Resolved && EmsSim.ResolvedTotal >= 1 ? 1 : 0, 1, 0.1);
+
+        // розыск: зайцы → звёзды → погоня → задержание (GDD §6.6/6.2)
+        EmsSim.RegisterFareEvader();
+        EmsSim.RegisterFareEvader();
+        bool chase = EmsSim.WantedLevel == 2;
+        bool arrested = EmsSim.TryArrest(0u); // rng=0 → успех при 2★ (0 < 70%)
+        Check("Ф17.5: розыск 0–3 — заяц даёт ★, погоня при 2★ → задержание + штраф",
+            chase && arrested && EmsSim.ArrestsTotal == 1 &&
+            EmsSim.FineMoney == 80 && EmsSim.WantedLevel == 0 ? 1 : 0, 1, 0.1);
+
+        // ложный вызов — штраф 20 ₡; интервал событий: вечер чаще дня
+        EmsSim.HoaxCall();
+        EmsSim.HoaxCall();
+        Check("Ф17.5: ложный вызов 112 — 2 × 20 ₡; вечер пик: интервал короче",
+            EmsSim.HoaxFines == 2 &&
+            EmsSim.NextEventDelay(20.0, 0u) < EmsSim.NextEventDelay(12.0, 0u)
+                ? 1 : 0, 1, 0.1);
+
+        // детерминизм диспетчера: два прогона — один и тот же юнит
+        EmsSim.ResetStats();
+        var detUnits = new List<EmsSim.Unit>
+        {
+            new() { Id = 7, Kind = EmsSim.UnitKind.Ambulance, Pos = new Vector3(10, 0, 0) },
+            new() { Id = 3, Kind = EmsSim.UnitKind.Ambulance, Pos = new Vector3(10, 0, 0) },
+        };
+        var med1 = EmsSim.Report(EmsSim.IncKind.Medical, new Vector3(50, 0, 0), 8.0, 9);
+        var detA = EmsSim.Dispatch(med1, detUnits, u => u.Pos)[0].Id;
+        var med2 = EmsSim.Report(EmsSim.IncKind.Medical, new Vector3(50, 0, 0), 8.0, 10);
+        var detB = EmsSim.Dispatch(med2, new List<EmsSim.Unit>
+        {
+            new() { Id = 7, Kind = EmsSim.UnitKind.Ambulance, Pos = new Vector3(10, 0, 0) },
+            new() { Id = 3, Kind = EmsSim.UnitKind.Ambulance, Pos = new Vector3(10, 0, 0) },
+        }, u => u.Pos)[0].Id;
+        Check("Ф17.5: детерминизм диспетчера — равная дистанция → меньший Id",
+            detA == 3 && detB == 3 ? 1 : 0, 1, 0.1);
+
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.
         var ugOsm = new OsmData();

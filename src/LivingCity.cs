@@ -1097,6 +1097,9 @@ public static partial class LivingCity
             SpawnVehicles(res.TrafficPaths, TrafficKind.Car,
                 EnvInt("GOR_TAXI_COUNT", 20), taxiPalette, night, "taxi_cars");
 
+            // Ф17.5 (v0.90): EMS — полиция/скорая/пожарная с мигалками
+            InitEms(res.TrafficPaths, night);
+
             // Вращающиеся колёса обозрения (ступенчатый пивот на оси Y=18.35).
             if (res.AnimatedWheels is { Count: > 0 })
             {
@@ -1217,6 +1220,24 @@ public static partial class LivingCity
             new(0.8f, 1.1f, -0.6f), new(-0.8f, 1.1f, -0.6f),
             new(0.8f, 1.1f, -1.6f), new(-0.8f, 1.1f, -1.6f),
         };
+
+        // Ф17.5 (v0.90): EMS — юниты, события, мигалки (GDD §5.8 + §6.6)
+        private sealed class EmsVisual
+        {
+            public EmsSim.Unit Unit;
+            public VehicleState Veh;
+            public MeshInstance3D Beacon;
+            public Color BeaconColor;
+        }
+
+        private readonly List<EmsSim.Unit> _emsUnits = new();
+        private readonly List<EmsSim.Incident> _emsIncidents = new();
+        private readonly List<EmsVisual> _emsVisuals = new();
+        private List<LivingCity.TrafficPath> _carPaths;
+        private double _emsNextEvent = 5.0;  // первое событие через 5 игровых мин
+        private uint _emsRng = 20261210u;
+        private int _emsIncidentId;
+        private float _emsMetricTimer;
 
         public int ResidentCount => _residents?.Count ?? 0;
 
@@ -1435,6 +1456,7 @@ public static partial class LivingCity
                         bool paid = TransitSim.PayFare(r);
                         TransitSim.BoardedTotal++;
                         r.Track += paid ? "bus(₡)@" : "bus(заяц)@";
+                        if (!paid) EmsSim.RegisterFareEvader(); // заяц → розыск (M4)
                         break;
                     }
                 }
@@ -1528,6 +1550,140 @@ public static partial class LivingCity
                     }
                 }
             }
+        }
+
+        // --- Ф17.5 (v0.90): EMS-транспорт --------------------------------------
+
+        /// <summary>Спавн юнитов EMS (полиция/скорая/пожарная) на car-путях
+        /// + emissive-мигалки над кабинами (патруль тускло / вызов мигает).</summary>
+        private void InitEms(List<LivingCity.TrafficPath> paths, bool night)
+        {
+            _carPaths = paths;
+            if (paths is not { Count: > 0 }) return;
+            SpawnEmsKind(EmsSim.UnitKind.Police, EnvInt("GOR_EMS_POLICE", 2),
+                new Color[] { new(0.12f, 0.22f, 0.65f), new(0.90f, 0.92f, 0.95f) }, night);
+            SpawnEmsKind(EmsSim.UnitKind.Ambulance, EnvInt("GOR_EMS_AMBULANCE", 1),
+                new Color[] { new(0.95f, 0.95f, 0.97f) }, night);
+            SpawnEmsKind(EmsSim.UnitKind.Firetruck, EnvInt("GOR_EMS_FIRE", 1),
+                new Color[] { new(0.78f, 0.12f, 0.10f) }, night);
+            GD.Print($"[ems] юниты {_emsUnits.Count} (полиция {EnvInt("GOR_EMS_POLICE", 2)}, " +
+                     $"скорая {EnvInt("GOR_EMS_AMBULANCE", 1)}, пожарная " +
+                     $"{EnvInt("GOR_EMS_FIRE", 1)}) — GOR_EMS_METRICS=1: метрики");
+        }
+
+        private void SpawnEmsKind(EmsSim.UnitKind kind, int count,
+            Color[] palette, bool night)
+        {
+            if (count <= 0) return;
+            int spawned = SpawnVehicles(_carPaths, TrafficKind.Car, count,
+                palette, night, "ems_" + kind.ToString().ToLowerInvariant());
+            if (spawned <= 0 || _groups.Count == 0) return;
+            var states = _groups[^1].States;
+            for (int i = 0; i < spawned && i < states.Count; i++)
+            {
+                var veh = states[i];
+                var unit = new EmsSim.Unit { Id = _emsUnits.Count, Kind = kind };
+                _emsUnits.Add(unit);
+                var color = kind switch
+                {
+                    EmsSim.UnitKind.Police => new Color(0.15f, 0.35f, 1.0f),
+                    EmsSim.UnitKind.Ambulance => new Color(1.0f, 0.15f, 0.15f),
+                    _ => new Color(1.0f, 0.45f, 0.05f),
+                };
+                var beacon = new MeshInstance3D
+                {
+                    Mesh = new SphereMesh { Radius = 0.30f, Height = 0.6f },
+                };
+                beacon.MaterialOverride = new StandardMaterial3D
+                {
+                    EmissionEnabled = true,
+                    Emission = color,
+                    EmissionEnergyMultiplier = 0.35f, // патруль
+                    AlbedoColor = color,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                AddChild(beacon);
+                _emsVisuals.Add(new EmsVisual
+                {
+                    Unit = unit, Veh = veh, Beacon = beacon, BeaconColor = color,
+                });
+            }
+        }
+
+        /// <summary>Шаг EMS: генерация событий от часов города, диспетчер
+        /// авто-112, статусы юнитов (EmsSim — чистая логика), мигалки.</summary>
+        private void StepEms(float dt)
+        {
+            if (_emsUnits.Count == 0 || _carPaths is not { Count: > 0 }) return;
+
+            // таймер событий — в игровых минутах (1 живая с = 1 игровая мин, GDD §11.3)
+            _emsNextEvent -= dt;
+            if (_emsNextEvent <= 0)
+            {
+                _emsRng = _emsRng * 1664525u + 1013904223u;
+                _emsNextEvent = EmsSim.NextEventDelay(_hoursAbs % 24.0, _emsRng);
+                _emsRng = _emsRng * 1664525u + 1013904223u;
+                uint roll = (_emsRng >> 8) % 100u;
+                var kind = roll < 20u ? EmsSim.IncKind.Fire
+                    : roll < 45u ? EmsSim.IncKind.Fight
+                    : roll < 70u ? EmsSim.IncKind.Medical
+                    : EmsSim.IncKind.Crash;
+                var path = _carPaths[(int)((_emsRng >> 12) % (uint)_carPaths.Count)];
+                var pos = SamplePath(path, path.TotalLen * 0.5f, false, out _);
+                var inc = EmsSim.Report(kind, pos, _hoursAbs % 24.0, _emsIncidentId++);
+                _emsIncidents.Add(inc);
+                EmsSim.Dispatch(inc, _emsUnits,
+                    u =>
+                    {
+                        foreach (var ev in _emsVisuals)
+                            if (ev.Unit == u)
+                                return SamplePath(ev.Veh.Path, ev.Veh.Dist,
+                                    ev.Veh.Dir < 0f, out _);
+                        return Vector3.Zero;
+                    });
+            }
+
+            foreach (var ev in _emsVisuals)
+            {
+                var unit = ev.Unit;
+                var pos = SamplePath(ev.Veh.Path, ev.Veh.Dist, ev.Veh.Dir < 0f, out _);
+                EmsSim.Incident inc = null;
+                if (unit.IncidentId >= 0)
+                    foreach (var i in _emsIncidents)
+                        if (i.Id == unit.IncidentId) { inc = i; break; }
+                float dist = inc != null ? pos.DistanceTo(inc.Pos) : 999f;
+                EmsSim.StepUnit(unit, inc, dt, dist);
+                var mat = (StandardMaterial3D)ev.Beacon.MaterialOverride;
+                bool active = unit.State is EmsSim.UnitState.Dispatched
+                    or EmsSim.UnitState.OnScene;
+                mat.EmissionEnergyMultiplier = active
+                    ? 1.2f + 1.3f * MathF.Abs(MathF.Sin(_time * 7f + unit.Id))
+                    : 0.35f;
+                ev.Beacon.GlobalPosition = pos + Vector3.Up * 2.6f;
+            }
+
+            _emsMetricTimer += dt;
+            if (_emsMetricTimer < 10f) return;
+            _emsMetricTimer = 0f;
+            if (System.Environment.GetEnvironmentVariable("GOR_EMS_METRICS") != "1")
+                return;
+            int idle = 0, disp = 0, scene = 0;
+            foreach (var u in _emsUnits)
+                switch (u.State)
+                {
+                    case EmsSim.UnitState.Idle: idle++; break;
+                    case EmsSim.UnitState.Dispatched: disp++; break;
+                    case EmsSim.UnitState.OnScene: scene++; break;
+                }
+            float avgTravel = EmsSim.TravelN > 0
+                ? EmsSim.TravelSum / EmsSim.TravelN : 0f;
+            GD.Print($"[ems-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                     $"событий {EmsSim.EventsTotal} (решено {EmsSim.ResolvedTotal}), " +
+                     $"юниты: патруль {idle}, в пути {disp}, на месте {scene}; " +
+                     $"ср. в пути {avgTravel:F0} с; розыск {EmsSim.WantedLevel}★ " +
+                     $"(зайцев {EmsSim.WantedRegistry}), задержаний " +
+                     $"{EmsSim.ArrestsTotal}/{EmsSim.PursuitsTotal}, штрафы " +
+                     $"{EmsSim.FineMoney + EmsSim.HoaxFines * 20} ₡");
         }
 
         /// <summary>Ближайшая остановка маршрута к позиции автобуса (dist).</summary>
@@ -1842,6 +1998,7 @@ public static partial class LivingCity
 
             StepPedestrians(dt);
             StepResidents(dt);
+            StepEms(dt);
 
             for (int i = 0; i < _wheels.Count; i++)
                 _wheels[i].Rotation = new Vector3(0f, 0f, _time * 0.14f);

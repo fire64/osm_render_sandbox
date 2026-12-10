@@ -1,0 +1,195 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+
+namespace GodotOsmRender;
+
+/// <summary>
+/// EmsSim (Ф17.5 M4 v0.90, GDD §5.8 + §6.6): события-инциденты, диспетчер
+/// авто-112 (ближайший свободный юнит, детерминирован), статусы
+/// Idle→Dispatched→OnScene→Returning, пожар с бонусом гидранта, розыск 0–3
+/// (зайцы ОТ из TransitSim — звезда 1), ложный вызов — штраф 20 ₡.
+/// Чистые функции — самотест зовёт напрямую; машины с мигалками — LivingCity
+/// (car-пути, LOD-B: юнит едет по маршруту через место события).
+/// </summary>
+public static class EmsSim
+{
+    public enum UnitKind { Police = 0, Ambulance = 1, Firetruck = 2 }
+    public enum UnitState { Idle, Dispatched, OnScene, Returning }
+    public enum IncKind { Fire = 0, Fight = 1, Medical = 2, Crash = 3, Hoax = 4 }
+
+    public sealed class Unit
+    {
+        public int Id;
+        public UnitKind Kind;
+        public UnitState State = UnitState.Idle;
+        public Vector3 Pos;           // опорная точка (для чистых тестов диспетчера)
+        public int IncidentId = -1;
+        public float SceneTimer;
+        public float TravelTime;      // суммарное время в пути (метрика)
+    }
+
+    public sealed class Incident
+    {
+        public int Id;
+        public IncKind Kind;
+        public Vector3 Pos;
+        public double Tod;            // игровые часы события
+        public float HydrantDist = 999f; // гидрант рядом — бонус тушения ×1.5
+        public bool Resolved;
+        public int UnitsAssigned;
+    }
+
+    // --- счётчики приёмки -------------------------------------------------
+    public static int EventsTotal, DispatchedTotal, ResolvedTotal, HoaxFines;
+    public static float TravelSum; public static int TravelN; // ср. время в пути
+    public static int PursuitsTotal, ArrestsTotal, FineMoney;  // розыск/задержания
+    public static int WantedRegistry;                          // зайцы: звезда 1
+
+    /// <summary>Текущий розыск 0–3 (в v1 — глобальный, у игрока будет личный).</summary>
+    public static int WantedLevel;
+
+    public static void ResetStats()
+    {
+        EventsTotal = 0; DispatchedTotal = 0; ResolvedTotal = 0; HoaxFines = 0;
+        TravelSum = 0f; TravelN = 0;
+        PursuitsTotal = 0; ArrestsTotal = 0; FineMoney = 0;
+        WantedRegistry = 0; WantedLevel = 0;
+    }
+
+    public static void AddWanted(int stars) =>
+        WantedLevel = Math.Clamp(WantedLevel + stars, 0, 3);
+
+    /// <summary>Заяц ОТ (TransitSim.FareEvaders) — полиция регистрирует звезду 1,
+    /// штраф 40 ₡ при задержании (GDD §6.6: «заяц» — мелкий криминал).</summary>
+    public static void RegisterFareEvader()
+    {
+        WantedRegistry++;
+        AddWanted(1);
+    }
+
+    /// <summary>Ложный вызов 112 без причины — штраф 20 ₡ (GDD §6.6).</summary>
+    public static void HoaxCall() => HoaxFines++;
+
+    /// <summary>Задержание после погони: шанс от звёзд (1→50%, 2→70%, 3→90%).
+    /// При задержании — штраф 40 ₡ × звёзды, розыск сброшен.</summary>
+    public static bool TryArrest(uint rng)
+    {
+        PursuitsTotal++;
+        int p = WantedLevel switch { 1 => 50, 2 => 70, _ => 90 };
+        bool ok = (int)((rng >> 16) % 100u) < p;
+        if (ok)
+        {
+            ArrestsTotal++;
+            FineMoney += 40 * Math.Max(WantedLevel, 1);
+            WantedLevel = 0;
+        }
+        return ok;
+    }
+
+    /// <summary>Регистрация события авто-112.</summary>
+    public static Incident Report(IncKind kind, Vector3 pos, double tod, int id)
+    {
+        EventsTotal++;
+        return new Incident { Id = id, Kind = kind, Pos = pos, Tod = tod };
+    }
+
+    /// <summary>Сколько юнитов рода K нужно (GDD §6.6: пожар — 2 машины).</summary>
+    public static int UnitsNeeded(IncKind kind) => kind == IncKind.Fire ? 2 : 1;
+
+    public static UnitKind UnitFor(IncKind kind) => kind switch
+    {
+        IncKind.Fire => UnitKind.Firetruck,
+        IncKind.Medical => UnitKind.Ambulance,
+        _ => UnitKind.Police,   // Fight, Crash, Hoax
+    };
+
+    public static float SceneTime(IncKind kind) => kind switch
+    {
+        IncKind.Fire => 300f,     // тушение 5–10 игровых минут (GDD §6.6)
+        IncKind.Crash => 240f,
+        IncKind.Medical => 180f,
+        IncKind.Fight => 120f,
+        _ => 30f,                 // Hoax
+    };
+
+    /// <summary>Диспетчер: ближайшие свободные юниты нужного рода — по
+    /// дистанции их текущей позиции до события; при равенстве — меньший Id
+    /// (детерминизм). Юнит занимает событие и переходит в Dispatched.</summary>
+    public static List<Unit> Dispatch(Incident inc, List<Unit> units,
+        Func<Unit, Vector3> posOf)
+    {
+        var kind = UnitFor(inc.Kind);
+        int need = UnitsNeeded(inc.Kind);
+        var free = new List<Unit>();
+        foreach (var u in units)
+            if (u.Kind == kind && u.State == UnitState.Idle) free.Add(u);
+        free.Sort((a, b) =>
+        {
+            int d = posOf(a).DistanceSquaredTo(inc.Pos)
+                .CompareTo(posOf(b).DistanceSquaredTo(inc.Pos));
+            return d != 0 ? d : a.Id.CompareTo(b.Id);
+        });
+
+        var sent = new List<Unit>();
+        for (int i = 0; i < free.Count && sent.Count < need; i++)
+        {
+            var u = free[i];
+            u.State = UnitState.Dispatched;
+            u.IncidentId = inc.Id;
+            u.SceneTimer = 0f;
+            DispatchedTotal++;
+            sent.Add(u);
+        }
+        if (sent.Count > 0) inc.UnitsAssigned = sent.Count;
+        return sent;
+    }
+
+    /// <summary>Шаг юнита по статусу. dist — текущее расстояние до события
+    /// (считает LivingCity по позиции машины). Пожар: гидрант в 60 м ускоряет
+    /// тушение ×1.5 (SceneTimer тает быстрее). Событие Resolved, когда все
+    /// назначенные юниты отработали.</summary>
+    public static void StepUnit(Unit u, Incident inc, float dt, float dist)
+    {
+        switch (u.State)
+        {
+            case UnitState.Dispatched:
+                u.TravelTime += dt;
+                TravelSum += dt; TravelN++;
+                if (dist < 40f)
+                {
+                    u.State = UnitState.OnScene;
+                    u.SceneTimer = SceneTime(inc.Kind);
+                }
+                break;
+            case UnitState.OnScene:
+                float rate = dt * (inc.HydrantDist < 60f ? 1.5f : 1f);
+                u.SceneTimer -= rate;
+                if (u.SceneTimer <= 0f)
+                {
+                    u.State = UnitState.Returning;
+                    if (inc != null && !inc.Resolved && u.IncidentId == inc.Id)
+                    {
+                        inc.Resolved = true;
+                        ResolvedTotal++;
+                    }
+                }
+                break;
+            case UnitState.Returning:
+                if (dist > 200f) // вернулся на свой маршрут — снова патруль
+                {
+                    u.State = UnitState.Idle;
+                    u.IncidentId = -1;
+                }
+                break;
+        }
+    }
+
+    /// <summary>Интервал генерации событий, игровых минут (пик вечером — GDD §9.1).</summary>
+    public static double NextEventDelay(double tod, uint rng)
+    {
+        uint r = (rng >> 8) % 100u;
+        bool evening = tod >= 17.0 && tod < 23.0;
+        return evening ? 15 + r * 0.3 : 40 + r * 0.8; // 15–45 / 40–120 мин
+    }
+}
