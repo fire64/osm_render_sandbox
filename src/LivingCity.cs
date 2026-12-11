@@ -1016,6 +1016,8 @@ public static partial class LivingCity
     public sealed partial class LivingCityNode : Node3D
     {
         private readonly List<(MultiMesh Mm, List<VehicleState> States)> _groups = new();
+        private Dictionary<TrafficPath, int> _pathIdx;   // Ф17.14: заторы по сегментам
+        private bool _jamTestPending;                    // Ф17.14: GOR_JAM_TEST
         private readonly List<Node3D> _wheels = new();
         private readonly List<(Node3D Pivot, float Phase)> _cranes = new();
         private readonly List<(OmniLight3D Light, MeshInstance3D Bulb, float Phase, bool Night)> _beacons = new();
@@ -1688,6 +1690,9 @@ public static partial class LivingCity
         {
             _carPaths = paths;
             if (paths is not { Count: > 0 }) return;
+            // Ф17.14: индексы путей для заторов (SlowFactor ×0.5 на сегменте)
+            _pathIdx = new Dictionary<TrafficPath, int>();
+            for (int i98 = 0; i98 < paths.Count; i98++) _pathIdx[paths[i98]] = i98;
             // Ф17.12 (v0.97, GDD §6.2): розыск 4–6 — состав юнитов по звёздам;
             // GOR_WANTED_TEST=N задаёт стартовые звёзды для CI-приёмки
             int wtest = EnvInt("GOR_WANTED_TEST", -1);
@@ -1702,7 +1707,9 @@ public static partial class LivingCity
                 new Color[] { new(0.78f, 0.12f, 0.10f) }, night);
             SpawnEmsKind(EmsSim.UnitKind.Swat, EmsSim.SwatUnitsFor(stars96),
                 new Color[] { new(0.06f, 0.07f, 0.10f), new(0.12f, 0.13f, 0.16f) }, night);
-            int cPol = 0, cAmb = 0, cFire = 0, cSwat = 0;
+            SpawnEmsKind(EmsSim.UnitKind.Tow, EnvInt("GOR_EMS_TOW", 1),
+                new Color[] { new(0.85f, 0.55f, 0.05f) }, night);
+            int cPol = 0, cAmb = 0, cFire = 0, cSwat = 0, cTow = 0;
             foreach (var u97 in _emsUnits)
                 switch (u97.Kind)
                 {
@@ -1710,10 +1717,16 @@ public static partial class LivingCity
                     case EmsSim.UnitKind.Ambulance: cAmb++; break;
                     case EmsSim.UnitKind.Firetruck: cFire++; break;
                     case EmsSim.UnitKind.Swat: cSwat++; break;
+                    case EmsSim.UnitKind.Tow: cTow++; break;
                 }
+            // Ф17.14: детерминированный затор для CI-приёмки (GOR_JAM_TEST=1)
+            // — репорт в первом тике StepEms (в маунте _hoursAbs ещё не задан)
+            if (EnvInt("GOR_JAM_TEST", 0) == 1)
+                _jamTestPending = true;
             GD.Print($"[ems] юниты {_emsUnits.Count} (полиция {cPol}, " +
-                     $"скорая {cAmb}, пожарная {cFire}, спецназ {cSwat}) — " +
-                     $"розыск {stars96}★: блок-постов {EmsSim.BlockPostsFor(stars96)}, " +
+                     $"скорая {cAmb}, пожарная {cFire}, спецназ {cSwat}, " +
+                     $"эвакуатор {cTow}) — розыск {stars96}★: " +
+                     $"блок-постов {EmsSim.BlockPostsFor(stars96)}, " +
                      $"деэскалация через {EmsSim.DesescalateSeconds(Math.Max(stars96, 1)):F0} с " +
                      "— GOR_EMS_METRICS=1: метрики");
         }
@@ -1735,6 +1748,7 @@ public static partial class LivingCity
                 {
                     EmsSim.UnitKind.Police => new Color(0.15f, 0.35f, 1.0f),
                     EmsSim.UnitKind.Swat => new Color(0.25f, 0.28f, 0.38f),
+                    EmsSim.UnitKind.Tow => new Color(0.95f, 0.62f, 0.08f),
                     EmsSim.UnitKind.Ambulance => new Color(1.0f, 0.15f, 0.15f),
                     _ => new Color(1.0f, 0.45f, 0.05f),
                 };
@@ -1762,6 +1776,14 @@ public static partial class LivingCity
         /// авто-112, статусы юнитов (EmsSim — чистая логика), мигалки.</summary>
         private void StepEms(float dt)
         {
+            // Ф17.14: диссипация заторов (20 игровых минут, §13.2);
+            // GOR_JAM_TEST — джем на пути 0 от текущего игрового времени
+            if (_jamTestPending)
+            {
+                _jamTestPending = false;
+                TrafficJamSim.Report(0, _hoursAbs);
+            }
+            TrafficJamSim.Step(_hoursAbs);
             // Ф17.13 (v0.98): дождь замедляет юниты и поднимает цены кафе
             bool rain97 = _weatherCur == WeatherSim.WKind.Rain;
             EmsSim.RainSlowdown = rain97;
@@ -1798,11 +1820,14 @@ public static partial class LivingCity
                     : roll < 45u ? EmsSim.IncKind.Fight
                     : roll < crashBoundary ? EmsSim.IncKind.Medical
                     : EmsSim.IncKind.Crash;
-                var path = _carPaths[(int)((_emsRng >> 12) % (uint)_carPaths.Count)];
+                int jamPath98 = (int)((_emsRng >> 12) % (uint)_carPaths.Count);
+                var path = _carPaths[jamPath98];
                 var pos = SamplePath(path, path.TotalLen * 0.5f, false, out _);
                 var inc = EmsSim.Report(kind, pos, _hoursAbs % 24.0, _emsIncidentId++);
                 _emsIncidents.Add(inc);
-                EmsSim.Dispatch(inc, _emsUnits,
+                if (kind == EmsSim.IncKind.Crash)   // §6.6: ДТП → затор сегмента
+                    TrafficJamSim.Report(jamPath98, _hoursAbs);
+                EmsSim.DispatchAll(inc, _emsUnits,
                     u =>
                     {
                         foreach (var ev in _emsVisuals)
@@ -1853,7 +1878,10 @@ public static partial class LivingCity
                      $"ср. в пути {avgTravel:F0} с; розыск {EmsSim.WantedLevel}★ " +
                      $"(зайцев {EmsSim.WantedRegistry}), задержаний " +
                      $"{EmsSim.ArrestsTotal}/{EmsSim.PursuitsTotal}, штрафы " +
-                     $"{EmsSim.FineMoney + EmsSim.HoaxFines * 20} ₡");
+                     $"{EmsSim.FineMoney + EmsSim.HoaxFines * 20} ₡, " +
+                     $"заторов {TrafficJamSim.ActiveCount}/{TrafficJamSim.JamsTotal} " +
+                     $"(диссипация 20 мин), школа ×{PedSim.SchoolFactor(_hoursAbs % 24.0, PedSim.WeekdayFromHours(_hoursAbs)):F1}, " +
+                     $"дворы ×{PedSim.YardFactor(_hoursAbs % 24.0, PedSim.WeekdayFromHours(_hoursAbs)):F1}");
         }
 
         // --- Ф17.6 (v0.91): экономика города -----------------------------------
@@ -1885,7 +1913,8 @@ public static partial class LivingCity
                         case EmsSim.UnitKind.Police:
                         case EmsSim.UnitKind.Swat: police++; break;
                         case EmsSim.UnitKind.Ambulance: amb++; break;
-                        case EmsSim.UnitKind.Firetruck: fire++; break;
+                        case EmsSim.UnitKind.Firetruck:
+                        case EmsSim.UnitKind.Tow: fire++; break;
                     }
                 EconomySim.ChargeUpkeep(police, amb, fire);
                 EconomySim.ChargeTransit(_busLines.Count,
@@ -2467,7 +2496,10 @@ public static partial class LivingCity
 
                     // Ф16.8: проверка дистанции до впереди идущего транспорта в той же полосе
                     // Ф17.7: погода — торможение +30 % в дождь, −40 % в туман (GDD §9.2)
-                    float desiredSpeed = st.Speed * WeatherSim.SpeedFactor(_weatherCur);
+                    // Ф17.14: затор ДТП — ×0.5 на сегменте (диссипация 20 мин)
+                    float jam98 = _pathIdx != null && _pathIdx.TryGetValue(st.Path, out int pi98)
+                        ? TrafficJamSim.SlowFactor(pi98) : 1f;
+                    float desiredSpeed = st.Speed * WeatherSim.SpeedFactor(_weatherCur) * jam98;
                     for (int j = 0; j < states.Count; j++)
                     {
                         if (j == i) continue;

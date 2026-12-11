@@ -14,7 +14,7 @@ namespace GodotOsmRender;
 /// </summary>
 public static class EmsSim
 {
-    public enum UnitKind { Police = 0, Ambulance = 1, Firetruck = 2, Swat = 3 }
+    public enum UnitKind { Police = 0, Ambulance = 1, Firetruck = 2, Swat = 3, Tow = 4 }
     public enum UnitState { Idle, Dispatched, OnScene, Returning }
     public enum IncKind { Fire = 0, Fight = 1, Medical = 2, Crash = 3, Hoax = 4, Theft = 5 }
 
@@ -59,7 +59,8 @@ public static class EmsSim
         PursuitsTotal = 0; ArrestsTotal = 0; FineMoney = 0;
         ConfiscationsTotal = 0; HoursSkipped = 0f;
         WantedRegistry = 0; WantedLevel = 0;
-        _hideTimer = 0f;
+        _hideTimer = 0f; _repainted = false;
+        RainSlowdown = false;
     }
 
     public static void AddWanted(int stars) =>
@@ -91,6 +92,18 @@ public static class EmsSim
         >= 6 => 6, >= 5 => 4, >= 4 => 2, _ => 0,
     };
 
+    // Ф17.14 (v0.99, GDD §6.2): «смена цвета ТС (сервис перекраски)» —
+    // уход от розыска: пока машина перекрашена, деэскалация вдвое быстрее
+    private static bool _repainted;
+    public static bool Repainted => _repainted;
+
+    /// <summary>Перекраска ТС в сервисе: помогает скрыться — звёзды тают ×2.
+    /// Сброс — по обнулению розыска (арест/деэскалация).</summary>
+    public static void RepaintVehicle()
+    {
+        if (WantedLevel > 0) _repainted = true;
+    }
+
     // Ф17.13 (v0.98, GDD §13.2-сценарий 2): «дождь замедлил — честное время»
     // — юниты в дождь тратят на 25 % больше времени в пути (ставит StepEms)
     public static bool RainSlowdown;
@@ -105,9 +118,11 @@ public static class EmsSim
         if (WantedLevel <= 0) { _hideTimer = 0f; return; }
         if (visible) { _hideTimer = 0f; return; }
         _hideTimer += dt;
-        if (_hideTimer >= DesescalateSeconds(WantedLevel))
+        float need98 = DesescalateSeconds(WantedLevel) * (_repainted ? 0.5f : 1f);
+        if (_hideTimer >= need98)
         {
             WantedLevel--;
+            if (WantedLevel <= 0) _repainted = false;
             _hideTimer = 0f;
         }
     }
@@ -159,6 +174,20 @@ public static class EmsSim
     /// <summary>Сколько юнитов рода K нужно (GDD §6.6: пожар — 2 машины).</summary>
     public static int UnitsNeeded(IncKind kind) => kind == IncKind.Fire ? 2 : 1;
 
+    /// <summary>Мульти-род §6.6 (Ф17.14 v0.99): состав юнитов инцидента.
+    /// Пожар — 2 пожарные; ДТП — скорая + полиция + эвакуатор;
+    /// драка/кража/ложный — один патруль (v1).</summary>
+    public static List<(UnitKind kind, int count)> NeededKinds(IncKind kind) => kind switch
+    {
+        IncKind.Fire => new List<(UnitKind, int)> { (UnitKind.Firetruck, 2) },
+        IncKind.Medical => new List<(UnitKind, int)> { (UnitKind.Ambulance, 1) },
+        IncKind.Crash => new List<(UnitKind, int)>
+        {
+            (UnitKind.Ambulance, 1), (UnitKind.Police, 1), (UnitKind.Tow, 1),
+        },
+        _ => new List<(UnitKind, int)> { (UnitKind.Police, 1) },
+    };
+
     public static UnitKind UnitFor(IncKind kind) => kind switch
     {
         IncKind.Fire => UnitKind.Firetruck,
@@ -203,6 +232,38 @@ public static class EmsSim
             u.SceneTimer = 0f;
             DispatchedTotal++;
             sent.Add(u);
+        }
+        if (sent.Count > 0) inc.UnitsAssigned = sent.Count;
+        return sent;
+    }
+
+    /// <summary>Мульти-род диспетчеризация §6.6 (Ф17.14 v0.99): для каждого
+    /// нужного рода — ближайшие свободные юниты (детерминизм как в Dispatch).
+    /// Пожар ставит Resolved после первой отработавшей машины — как v1.</summary>
+    public static List<Unit> DispatchAll(Incident inc, List<Unit> units,
+        Func<Unit, Vector3> posOf)
+    {
+        var sent = new List<Unit>();
+        foreach (var (kind, count) in NeededKinds(inc.Kind))
+        {
+            var free = new List<Unit>();
+            foreach (var u in units)
+                if (u.Kind == kind && u.State == UnitState.Idle) free.Add(u);
+            free.Sort((a, b) =>
+            {
+                int d = posOf(a).DistanceSquaredTo(inc.Pos)
+                    .CompareTo(posOf(b).DistanceSquaredTo(inc.Pos));
+                return d != 0 ? d : a.Id.CompareTo(b.Id);
+            });
+            for (int i = 0; i < free.Count && i < count; i++)
+            {
+                var u = free[i];
+                u.State = UnitState.Dispatched;
+                u.IncidentId = inc.Id;
+                u.SceneTimer = 0f;
+                DispatchedTotal++;
+                sent.Add(u);
+            }
         }
         if (sent.Count > 0) inc.UnitsAssigned = sent.Count;
         return sent;

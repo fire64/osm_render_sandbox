@@ -5677,6 +5677,64 @@ public partial class Main : Node3D
         EmsSim.ResetStats();
         EconomySim.RainMarkup = false;
 
+        // Ф17.14 (v0.99): v2-хвосты сценариев §13.2
+        EmsSim.ResetStats();
+        var incT = EmsSim.Report(EmsSim.IncKind.Crash, new Vector3(0, 0, 0), 10.0, 1);
+        var uTowA = new EmsSim.Unit { Id = 0, Kind = EmsSim.UnitKind.Ambulance, Pos = new Vector3(10, 0, 0) };
+        var uTowP = new EmsSim.Unit { Id = 1, Kind = EmsSim.UnitKind.Police, Pos = new Vector3(10, 0, 0) };
+        var uTowT = new EmsSim.Unit { Id = 2, Kind = EmsSim.UnitKind.Tow, Pos = new Vector3(10, 0, 0) };
+        var sentT = EmsSim.DispatchAll(incT, new List<EmsSim.Unit> { uTowA, uTowP, uTowT }, u => u.Pos);
+        Check("Ф17.14: мульти-род §6.6 — ДТП рассылает скорая+полиция+эвакуатор (3 юнита)",
+            EmsSim.NeededKinds(EmsSim.IncKind.Crash).Count == 3 &&
+            sentT.Count == 3 && sentT.All(u => u.State == EmsSim.UnitState.Dispatched) &&
+            EmsSim.UnitsNeeded(EmsSim.IncKind.Crash) == 1 ? 1 : 0, 1, 0.1);   // старый путь не сломан
+
+        EmsSim.ResetStats();
+        var incF = EmsSim.Report(EmsSim.IncKind.Fire, new Vector3(0, 0, 0), 10.0, 2);
+        var ftA = new EmsSim.Unit { Id = 0, Kind = EmsSim.UnitKind.Firetruck, Pos = new Vector3(1, 0, 0) };
+        var ftB = new EmsSim.Unit { Id = 1, Kind = EmsSim.UnitKind.Firetruck, Pos = new Vector3(2, 0, 0) };
+        var sentF = EmsSim.DispatchAll(incF, new List<EmsSim.Unit> { ftA, ftB }, u => u.Pos);
+        Check("Ф17.14: DispatchAll пожар — 2 пожарные (§6.6 «2 машины»)",
+            EmsSim.NeededKinds(EmsSim.IncKind.Fire).Count == 1 &&
+            EmsSim.NeededKinds(EmsSim.IncKind.Fire)[0].count == 2 &&
+            sentF.Count == 2 ? 1 : 0, 1, 0.1);
+
+        TrafficJamSim.ResetStats();
+        var jam = TrafficJamSim.Report(7, 10.0);
+        bool j0 = TrafficJamSim.ActiveCount == 1 && TrafficJamSim.SlowFactor(7) == 0.5f &&
+                  TrafficJamSim.SlowFactor(8) == 1f;
+        TrafficJamSim.Step(10.0 + 19.9 / 60.0);   // 19.9 мин — ещё стоит
+        bool j199 = jam.Active && TrafficJamSim.SlowFactor(7) == 0.5f;
+        TrafficJamSim.Step(10.0 + 20.1 / 60.0);   // 20.1 мин — рассосался
+        bool j201 = !jam.Active && TrafficJamSim.ActiveCount == 0 &&
+                    TrafficJamSim.SlowFactor(7) == 1f &&
+                    TrafficJamSim.MinutesLeft(jam, 10.0 + 20.1 / 60.0) == 0f;
+        Check("Ф17.14: затор ДТП — ×0.5 на сегменте, диссипация ровно 20 игровых минут",
+            j0 && j199 && j201 && TrafficJamSim.SlowFactorOnJam == 0.5f ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.14: школьно-дворовые пики §13.2 — школа 07:30–08:30 будни ×1.4, дворы 07:00–09:00 будни ×0.6",
+            PedSim.SchoolFactor(7.5, 0) == 1.4f && PedSim.SchoolFactor(8.6, 0) == 1.0f &&
+            PedSim.SchoolFactor(7.5, 5) == 1.0f &&
+            PedSim.YardFactor(7.5, 0) == 0.6f && PedSim.YardFactor(9.1, 0) == 1.0f &&
+            PedSim.YardFactor(7.5, 6) == 1.0f &&
+            PedSim.WeekdayFromHours(0.0) == 0 ? 1 : 0, 1, 0.1);
+
+        EmsSim.ResetStats();
+        EmsSim.AddWanted(3);                     // 3★ (порог 120 с)
+        EmsSim.RepaintVehicle();                 // перекраска — тают ×2
+        bool rp = EmsSim.Repainted;
+        EmsSim.StepWanted(61f, visible: false);  // порог 60 с → 2★
+        bool rp2 = EmsSim.WantedLevel == 2 && EmsSim.Repainted;
+        EmsSim.StepWanted(31f, visible: false);  // порог 15 с (30×0.5) → 1★
+        EmsSim.StepWanted(16f, visible: false);  // порог 15 с → 0★, сброс флага
+        bool rp3 = EmsSim.WantedLevel == 0 && !EmsSim.Repainted;
+        EmsSim.RepaintVehicle();                 // при 0★ перекраска не помечает
+        bool rp4 = !EmsSim.Repainted;
+        Check("Ф17.14: перекраска ТС §6.2 — 3★ тают вдвое быстрее (60 с вместо 120), сброс по нулю",
+            rp && rp2 && rp3 && rp4 ? 1 : 0, 1, 0.1);
+        EmsSim.ResetStats();
+        TrafficJamSim.ResetStats();
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

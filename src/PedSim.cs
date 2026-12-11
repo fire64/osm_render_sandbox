@@ -221,6 +221,20 @@ public static class PedSim
         ArrivedStops = 0; ArrivedWork = 0; ArrivedHome = 0; CrossingWaits = 0;
     }
 
+    // Ф17.14 (v0.99, GDD §13.2-сценарий 1): «у школы толпа» и «дворы
+    // пустеют». Чистые факторы от времени и дня (0 = понедельник);
+    // в v1 видны в метриках города, применение к фазовой машине
+    // (школьные маршруты жителей) — следующий v2-хвост.
+    public static int WeekdayFromHours(double hoursAbs) => (int)(hoursAbs / 24.0) % 7;
+
+    /// <summary>Толпа у школы: будни 07:30–08:30 ×1.4.</summary>
+    public static float SchoolFactor(double tod, int weekday) =>
+        weekday < 5 && tod >= 7.5 && tod < 8.5 ? 1.4f : 1.0f;
+
+    /// <summary>Дворы пустеют: будни 07:00–09:00 ×0.6 (машины уехали).</summary>
+    public static float YardFactor(double tod, int weekday) =>
+        weekday < 5 && tod >= 7.0 && tod < 9.0 ? 0.6f : 1.0f;
+
     public static void StepResident(float dt, double dtHours, Resident r,
         PedGraph graph, double hoursAbs, Func<int, bool> mustWait)
     {
