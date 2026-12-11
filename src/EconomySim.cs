@@ -126,4 +126,78 @@ public static class EconomySim
 
     /// <summary>«Автопарк окупается» — показатель для карты (§8.6).</summary>
     public static bool TransitProfitable() => TransitIncome >= TransitCost;
+
+    // --- Ф17.8 (v0.93): интерактив §7.2 — кошелёк/банк игрока, витрины -------
+
+    /// <summary>Меню витрины, 6 товаров (§7.2 «меню 3–6», цены §8.1).</summary>
+    public static readonly (string Name, float Price)[] ShopMenu =
+    {
+        ("вода", 2f), ("кофе", 3f), ("хлеб", 5f),
+        ("пирожное", 8f), ("обед", 12f), ("сувенир", 15f),
+    };
+
+    /// <summary>Кошелёк игрока (§7.2/§8): старт как у жителя после зарплат.</summary>
+    public static float PlayerWallet = 60f;
+
+    /// <summary>Банковский счёт игрока (банкомат §7.2).</summary>
+    public static float PlayerBank = 100f;
+
+    /// <summary>Выручка витрин от покупок игрока, ₡ (налоги — §8.6 уже есть).</summary>
+    public static float ShopRevenue;
+
+    /// <summary>Счётчик покупок игрока.</summary>
+    public static int Purchases;
+
+    /// <summary>Покупка у витрины: кошелёк −цена, выручка +цена;
+    /// false — не хватает ₡ (без изменений состояния).</summary>
+    public static bool Purchase(float price)
+    {
+        if (PlayerWallet < price) return false;
+        PlayerWallet -= price;
+        ShopRevenue += price;
+        Purchases++;
+        return true;
+    }
+
+    /// <summary>Операция банкомата (§7.2: снять/положить).</summary>
+    public enum AtmOp { Withdraw = 0, Deposit = 1 }
+
+    /// <summary>Снять/положить amount ₡; false — не хватает на стороне
+    /// списания (состояние не меняется).</summary>
+    public static bool Atm(AtmOp op, float amount)
+    {
+        if (op == AtmOp.Withdraw)
+        {
+            if (PlayerBank < amount) return false;
+            PlayerBank -= amount;
+            PlayerWallet += amount;
+        }
+        else
+        {
+            if (PlayerWallet < amount) return false;
+            PlayerWallet -= amount;
+            PlayerBank += amount;
+        }
+        return true;
+    }
+
+    /// <summary>Интервал ОТ по часам (GDD §9.1: 05–07 → 20 мин; 07–09 и
+    /// 17–19 пик → 10; 19–23 → 15; 23–05 → 30), мин.</summary>
+    public static float TransitIntervalMin(double tod)
+    {
+        if (tod >= 23.0 || tod < 5.0) return 30f;
+        if (tod >= 7.0 && tod < 9.0) return 10f;
+        if (tod >= 17.0 && tod < 19.0) return 10f;
+        if (tod >= 5.0 && tod < 7.0) return 20f;
+        return 15f;
+    }
+
+    /// <summary>Сброс состояния игрока (самотест между сценариями).</summary>
+    public static void ResetPlayer()
+    {
+        PlayerWallet = 60f;
+        PlayerBank = 100f;
+        ShopRevenue = 0f;
+        Purchases = 0;
+    }
 }

@@ -401,6 +401,23 @@ void fragment() {
 
     private static readonly Dictionary<string, Material> _propMats = new();
 
+    /// <summary>Ф17.8 (v0.93): реестр интераблов §7.1 — собирается из тех же
+    /// тегов, что и рендер (shop-узлы, amenity=atm); Kind: shop|atm;
+    /// привязка к позиции (§7.1.4), Label — человекочитаемое имя.</summary>
+    public static List<(string Kind, string Label, Godot.Vector3 Pos)> Interactables = new();
+
+    /// <summary>Человекочитаемое имя типа магазина (shop=…).</summary>
+    public static string ShopLabel(string shopTag) => shopTag switch
+    {
+        "supermarket" or "hypermarket" or "mall" or "department_store" => "Супермаркет",
+        "convenience" or "grocery" or "greengrocer" => "Продукты",
+        "kiosk" or "newsagent" => "Киоск",
+        "bakery" or "pastry" => "Пекарня",
+        "cafe" or "restaurant" or "fast_food" => "Кафе",
+        "pharmacy" or "chemist" => "Аптека",
+        _ => "Магазин",
+    };
+
     /// <summary>Вечер/ночь (GOR_TIME=dusk|night или GOR_NIGHT=1) — засветка окон, витрин и фонарей.</summary>
     private static readonly bool NightMode =
         GfxEnvironment.IsLitMode(GfxEnvironment.ActivePreset);
@@ -2503,6 +2520,14 @@ void fragment() {
             if (!isBarrier && !isManMade && !isPower && !isPoiTag &&
                 !isAerowayNode && !isCalming && !isSeamark) continue;
             var (nx, nz) = frame.ToWorld(n.Lat, n.Lon);
+            // Ф17.8 (v0.93): реестр интераблов §7.1 — из тех же тегов, что рендер
+            if (n.Tags.ContainsKey("shop"))
+                Interactables.Add(("shop",
+                    ShopLabel(n.Tags.GetValueOrDefault("shop", "")),
+                    new Godot.Vector3((float)nx, 0f, (float)nz)));
+            else if (n.Tags.TryGetValue("amenity", out string amI8) && amI8 == "atm")
+                Interactables.Add(("atm", "Банкомат",
+                    new Godot.Vector3((float)nx, 0f, (float)nz)));
             if (LivingCity.Enabled && n.Tags.GetValueOrDefault("highway") is "traffic_signals" or "stop")
             {
                 stopNodes.Add(new Vector3((float)nx, 0f, (float)nz));

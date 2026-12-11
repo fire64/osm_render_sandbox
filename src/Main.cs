@@ -1852,6 +1852,14 @@ public partial class Main : Node3D
         // Ф17.3: часы города для суточного цикла жителей (источник — время суток)
         if (_livingCity != null) _livingCity.CityHours = _daytimeHour;
 
+        // Ф17.8 (v0.93): мост игрока в интерактив города (позиция/в автобусе)
+        if (_livingCity != null)
+        {
+            _livingCity.PlayerPresent = _agent != null;
+            _livingCity.PlayerInBus = _agent?.InBusRide ?? false;
+            if (_agent != null) _livingCity.PlayerPos = _agent.GlobalPosition;
+        }
+
         // Ф17.7 (v0.92): фронт погоды от WeatherSim → плавный визуальный переход
         if (LivingCity.WeatherRequest >= 0)
         {
@@ -5446,6 +5454,43 @@ public partial class Main : Node3D
         hiddenStable = WeatherSim.IsHidden(7, WeatherSim.WKind.Rain) == WeatherSim.IsHidden(7, WeatherSim.WKind.Rain);
         Check("Ф17.7: скрытие пешеходов — при «ясно» никого, детерминировано по индексу",
             !anyHiddenClear && hiddenStable ? 1 : 0, 1, 0.1);
+
+        // Ф17.8 (v0.93): интерактив §7 — цепочка EconomySim
+        EconomySim.ResetPlayer();
+        Check("Ф17.8: меню витрины — 6 позиций, цены §8.1 (вода 2 … сувенир 15, кофе 3)",
+            EconomySim.ShopMenu.Length == 6 &&
+            EconomySim.ShopMenu[0].Price == 2f &&
+            EconomySim.ShopMenu[1].Price == 3f &&
+            EconomySim.ShopMenu[5].Price == 15f ? 1 : 0, 1, 0.1);
+
+        float pw0 = EconomySim.PlayerWallet;
+        Check("Ф17.8: покупка списывает точно — кошелёк −цена, выручка +цена, счётчик +1",
+            EconomySim.Purchase(12f) && EconomySim.PlayerWallet == pw0 - 12f &&
+            EconomySim.ShopRevenue == 12f && EconomySim.Purchases == 1 ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.8: отказ при нехватке ₡ — состояние не меняется",
+            !EconomySim.Purchase(999f) && EconomySim.PlayerWallet == pw0 - 12f &&
+            EconomySim.Purchases == 1 ? 1 : 0, 1, 0.1);
+
+        float pb0 = EconomySim.PlayerBank, pw1 = EconomySim.PlayerWallet;
+        bool atmOk = EconomySim.Atm(EconomySim.AtmOp.Withdraw, 50f) &&
+            EconomySim.PlayerBank == pb0 - 50f && EconomySim.PlayerWallet == pw1 + 50f;
+        atmOk &= EconomySim.Atm(EconomySim.AtmOp.Deposit, 50f) &&
+            EconomySim.PlayerBank == pb0 && EconomySim.PlayerWallet == pw1;
+        Check("Ф17.8: банкомат снять→положить — балансы сходятся",
+            atmOk ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.8: отказ банкомата при нехватке — состояние не меняется",
+            !EconomySim.Atm(EconomySim.AtmOp.Withdraw, 999f) &&
+            EconomySim.PlayerBank == pb0 ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.8: интервал ОТ по часам §9.1 (05–07:20, 07–09:10, 17–19:10, 19–23:15, 23–05:30)",
+            EconomySim.TransitIntervalMin(6.5) == 20f &&
+            EconomySim.TransitIntervalMin(8.0) == 10f &&
+            EconomySim.TransitIntervalMin(18.0) == 10f &&
+            EconomySim.TransitIntervalMin(21.0) == 15f &&
+            EconomySim.TransitIntervalMin(2.0) == 30f ? 1 : 0, 1, 0.1);
+        EconomySim.ResetPlayer();
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.

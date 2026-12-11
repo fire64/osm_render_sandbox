@@ -1050,12 +1050,15 @@ public static partial class LivingCity
             if (SimEnabled && res.TrafficSegmentsRaw is { Count: > 0 })
                 InitSimCars(res, cars);
 
+            // Ф17.8 (v0.93): реестр интераблов §7.1 — из рендер-тегов + остановки ОТ
+            _interactables.Clear();
+            foreach (var it in OsmMeshBuilder.Interactables) _interactables.Add(it);
             var ptPaths = new List<TrafficPath>();
             if (PublicTransit.Enabled && res.Transit?.Routes is { Count: > 0 })
             {
                 foreach (var r in res.Transit.Routes)
                 {
-                    ptPaths.Add(new TrafficPath
+                    var tp = new TrafficPath
                     {
                         Kind = r.Kind switch
                         {
@@ -1070,7 +1073,13 @@ public static partial class LivingCity
                         LaneOffset = r.LaneOffset,
                         OneWay = true,
                         StopDists = r.StopDists,
-                    });
+                    };
+                    ptPaths.Add(tp);
+                    // Ф17.8: остановки как интераблы §7.2 (SamplePath по StopDists)
+                    if (r.StopDists is { Length: > 0 })
+                        foreach (float sd in r.StopDists)
+                            _interactables.Add(("stop", "Остановка ОТ",
+                                SamplePath(tp, sd, false, out _)));
                 }
             }
 
@@ -1257,6 +1266,28 @@ public static partial class LivingCity
         private int _weatherFrontChanges;
         private float _weatherMetricTimer;
         private WeatherSim.WKind _weatherCur = WeatherSim.WKind.Clear;
+        // Ф17.8 (v0.93): интерактив §7 — реестр объектов, меню, HUD
+        private readonly List<(string Kind, string Label, Vector3 Pos)> _interactables = new();
+        private CanvasLayer _interactLayer;
+        private Label _interactLabel;
+        private int _interactTarget = -1;
+        private string _interactMenu = "";     // ""|shop|atm|stop
+        private string _menuLabel = "";
+        private string _menuText = "";
+        private string _hintText = "";
+        private string _toastText = "";
+        private float _toastTimer;
+        private bool _ePrev, _escPrev;
+        private readonly bool[] _numPrev = new bool[7];
+        private bool _autoBuyDone;
+        private float _interactMetricTimer;
+        private string _forceMenuKind = (System.Environment.GetEnvironmentVariable("GOR_MENU_OPEN") ?? "").Trim().ToLowerInvariant();
+        /// <summary>Мост из Main: позиция игрока (GOR_PLAYER=1).</summary>
+        public Vector3 PlayerPos;
+        /// <summary>Мост из Main: игрок существует.</summary>
+        public bool PlayerPresent;
+        /// <summary>Мост из Main: игрок сидит в автобусе (Ф17.4).</summary>
+        public bool PlayerInBus;
 
         public int ResidentCount => _residents?.Count ?? 0;
 
@@ -1810,6 +1841,203 @@ public static partial class LivingCity
                      $"{_weatherFrontChanges}");
         }
 
+        // --- Ф17.8 (v0.93): интерактив §7 — витрины, банкоматы, остановки -----
+
+        /// <summary>Интерактив §7.1–7.2: ближайший объект ≤2.5 м пешком —
+        /// подсказка «[E] …»; E открывает меню: витрина — покупка (1–6),
+        /// банкомат — снять/положить, остановка — расписание интервалов §9.1.
+        /// CI: GOR_AUTOBUY=1 — автопокупка (та же EconomySim.Purchase),
+        /// GOR_MENU_OPEN=shop|atm|stop — открытое меню для кадра,
+        /// GOR_INTERACT_METRICS=1 — метрики раз в 10 с.</summary>
+        private void StepInteraction(float dt)
+        {
+            if (!_autoBuyDone &&
+                System.Environment.GetEnvironmentVariable("GOR_AUTOBUY") == "1" &&
+                _time >= 25f)
+            {
+                _autoBuyDone = true;
+                (string nm, float pr) = EconomySim.ShopMenu[1]; // кофе 3 ₡ (§8.1)
+                bool ok = EconomySim.Purchase(pr);
+                GD.Print($"[shop-metrics] CI-автопокупка: {nm} {pr:0} ₡ → " +
+                    $"{(ok ? "ok" : "отказ")}; кошелёк {EconomySim.PlayerWallet:0} ₡, " +
+                    $"банк {EconomySim.PlayerBank:0} ₡, выручка витрин " +
+                    $"{EconomySim.ShopRevenue:0} ₡, покупок {EconomySim.Purchases}");
+            }
+
+            _interactMetricTimer += dt;
+            if (_interactMetricTimer >= 10f)
+            {
+                _interactMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable("GOR_INTERACT_METRICS") == "1")
+                {
+                    int nShop = 0, nAtm = 0, nStop = 0;
+                    foreach (var it in _interactables)
+                        if (it.Kind == "shop") nShop++; else if (it.Kind == "atm") nAtm++; else nStop++;
+                    GD.Print($"[interact-metrics] интераблы {_interactables.Count} " +
+                        $"(shop {nShop}, atm {nAtm}, stop {nStop}); покупок " +
+                        $"{EconomySim.Purchases}, выручка {EconomySim.ShopRevenue:0} ₡, " +
+                        $"кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡");
+                }
+            }
+
+            bool e = Input.IsKeyPressed(Key.E);
+            bool esc = Input.IsKeyPressed(Key.Escape);
+            bool interactable = (e && !_ePrev) || (esc && !_escPrev);
+
+            if (_interactMenu.Length > 0)
+            {
+                if (interactable) CloseMenu();
+                else if (_interactMenu == "shop")
+                {
+                    for (int n = 1; n <= EconomySim.ShopMenu.Length; n++)
+                    {
+                        bool k = Input.IsKeyPressed((Key)((int)Key.Key1 + n - 1));
+                        if (k && !_numPrev[n])
+                        {
+                            (string nm, float pr) = EconomySim.ShopMenu[n - 1];
+                            _toastTimer = 3f;
+                            _toastText = EconomySim.Purchase(pr)
+                                ? $"Куплено: {nm} ({pr:0} ₡) — кошелёк {EconomySim.PlayerWallet:0} ₡"
+                                : $"Не хватает ₡: «{nm}» стоит {pr:0} ₡, на кошельке {EconomySim.PlayerWallet:0} ₡";
+                            RefreshMenu();
+                            _numPrev[n] = k;
+                            break;
+                        }
+                        _numPrev[n] = k;
+                    }
+                }
+                else if (_interactMenu == "atm")
+                {
+                    bool k1 = Input.IsKeyPressed(Key.Key1);
+                    bool k2 = Input.IsKeyPressed(Key.Key2);
+                    if (k1 && !_numPrev[1])
+                    {
+                        _toastTimer = 3f;
+                        _toastText = EconomySim.Atm(EconomySim.AtmOp.Withdraw, 50f)
+                            ? $"Снято 50 ₡ — кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡"
+                            : $"Снятие невозможно: на счёте {EconomySim.PlayerBank:0} ₡";
+                        RefreshMenu();
+                    }
+                    else if (k2 && !_numPrev[2])
+                    {
+                        _toastTimer = 3f;
+                        _toastText = EconomySim.Atm(EconomySim.AtmOp.Deposit, 50f)
+                            ? $"Внесено 50 ₡ — кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡"
+                            : $"Внесение невозможно: на кошельке {EconomySim.PlayerWallet:0} ₡";
+                        RefreshMenu();
+                    }
+                    _numPrev[1] = k1;
+                    _numPrev[2] = k2;
+                }
+            }
+            else
+            {
+                // §7.1.3: радиус 2.5 м пешком; в автобусе интеракция выключена
+                int best = -1;
+                float bestD = 2.5f;
+                if (PlayerPresent && !PlayerInBus)
+                    for (int i = 0; i < _interactables.Count; i++)
+                    {
+                        float d = (_interactables[i].Pos - PlayerPos).Length();
+                        if (d < bestD) { bestD = d; best = i; }
+                    }
+                _interactTarget = best;
+                if (best >= 0)
+                {
+                    var it = _interactables[best];
+                    _hintText = it.Kind == "shop" ? $"[E] Купить — {it.Label}"
+                        : it.Kind == "atm" ? $"[E] {it.Label}"
+                        : $"[E] Расписание — {it.Label}";
+                    if (e && !_ePrev) OpenMenu(it.Kind, it.Label);
+                }
+                else _hintText = "";
+
+                // приёмка кадров: принудительно открытое меню
+                if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
+                {
+                    int idx = -1;
+                    for (int i = 0; i < _interactables.Count; i++)
+                        if (_interactables[i].Kind == _forceMenuKind) { idx = i; break; }
+                    if (idx >= 0)
+                    {
+                        _interactTarget = idx;
+                        OpenMenu(_forceMenuKind, _interactables[idx].Label);
+                    }
+                    _forceMenuKind = "";
+                }
+            }
+            _ePrev = e;
+            _escPrev = esc;
+            if (_toastTimer > 0f) _toastTimer -= dt;
+            UpdateInteractHud();
+        }
+
+        private void OpenMenu(string kind, string label)
+        {
+            _interactMenu = kind;
+            _menuLabel = label;
+            RefreshMenu();
+        }
+
+        private void CloseMenu()
+        {
+            _interactMenu = "";
+            _menuText = "";
+            _menuLabel = "";
+        }
+
+        /// <summary>Текст меню по типу объекта (§7.2).</summary>
+        private void RefreshMenu()
+        {
+            if (_interactMenu == "shop")
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.Append($"Меню «{_menuLabel}» — кошелёк {EconomySim.PlayerWallet:0} ₡\n");
+                for (int i = 0; i < EconomySim.ShopMenu.Length; i++)
+                    sb.Append($"{i + 1}. {EconomySim.ShopMenu[i].Name} — {EconomySim.ShopMenu[i].Price:0} ₡\n");
+                sb.Append("[1–6] купить · [E]/[Esc] закрыть");
+                _menuText = sb.ToString();
+            }
+            else if (_interactMenu == "atm")
+            {
+                _menuText = $"Банкомат — счёт {EconomySim.PlayerBank:0} ₡, кошелёк {EconomySim.PlayerWallet:0} ₡\n" +
+                    "1. снять 50 ₡\n2. положить 50 ₡\n[1/2] операция · [E]/[Esc] закрыть";
+            }
+            else if (_interactMenu == "stop")
+            {
+                float iv = EconomySim.TransitIntervalMin(_hoursAbs % 24.0);
+                _menuText = $"Остановка ОТ ({_hoursAbs % 24.0:F0} ч)\n" +
+                    $"Интервал прибытия: {iv:0} мин (GDD §9.1)\n" +
+                    "Сесть: подойди к остановившемуся автобусу [Ф17.4]\n" +
+                    "[E]/[Esc] закрыть";
+            }
+        }
+
+        /// <summary>HUD-лейбл интеракции (лениво): тост > меню > подсказка.</summary>
+        private void UpdateInteractHud()
+        {
+            if (_interactLayer == null)
+            {
+                _interactLayer = new CanvasLayer { Layer = 5 };
+                _interactLabel = new Label();
+                var ls = new LabelSettings
+                {
+                    FontSize = 15,
+                    FontColor = new Color(1f, 0.96f, 0.85f),
+                    OutlineSize = 6,
+                    OutlineColor = new Color(0f, 0f, 0f, 0.9f),
+                };
+                _interactLabel.LabelSettings = ls;
+                _interactLabel.Position = new Vector2(16, 106);
+                _interactLayer.AddChild(_interactLabel);
+                AddChild(_interactLayer);
+            }
+            string text = _interactMenu.Length > 0 ? _menuText : _hintText;
+            if (_toastTimer > 0f && _toastText.Length > 0)
+                text = text.Length > 0 ? _toastText + "\n" + text : _toastText;
+            if (_interactLabel.Text != text) _interactLabel.Text = text;
+        }
+
         /// <summary>Ближайшая остановка маршрута к позиции автобуса (dist).</summary>
         private static int NearestStopIdx(BusLine line, float dist)
         {
@@ -2126,6 +2354,7 @@ public static partial class LivingCity
             StepEms(dt);
             StepEconomy(dt);
             StepWeather(dt);
+            StepInteraction(dt);
 
             for (int i = 0; i < _wheels.Count; i++)
                 _wheels[i].Rotation = new Vector3(0f, 0f, _time * 0.14f);
