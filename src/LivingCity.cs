@@ -13,6 +13,11 @@ using Godot;
 /// </summary>
 public static partial class LivingCity
 {
+    /// <summary>Ф17.7 (v0.92): запрос на смену визуального пресета погоды
+    /// от LivingCityNode → Main._Process (SetWeather): -1 — нет запроса,
+    /// 0–3 — (int)GfxEnvironment.WeatherPreset.</summary>
+    public static int WeatherRequest = -1;
+
     public enum TrafficKind
     {
         Car = 0,
@@ -1246,6 +1251,13 @@ public static partial class LivingCity
         private float _econPrevFines;        // штрафы полиции на прошлый roll-up
         private float _econMetricTimer;
 
+        // Ф17.7 (v0.92): погода — фронты по сиду, эффекты GDD §9.2
+        private readonly uint _weatherSeed = unchecked((uint)EnvInt("GOR_WEATHER_SEED", 20261211));
+        private int _weatherLastKind = -1;
+        private int _weatherFrontChanges;
+        private float _weatherMetricTimer;
+        private WeatherSim.WKind _weatherCur = WeatherSim.WKind.Clear;
+
         public int ResidentCount => _residents?.Count ?? 0;
 
         private void InitResidents(OsmMeshBuilder.Result res)
@@ -1628,12 +1640,17 @@ public static partial class LivingCity
             if (_emsNextEvent <= 0)
             {
                 _emsRng = _emsRng * 1664525u + 1013904223u;
-                _emsNextEvent = EmsSim.NextEventDelay(_hoursAbs % 24.0, _emsRng);
+                // Ф17.7: в дождь вызовы +30 % (интервал /1.3, GDD §9.2)
+                _emsNextEvent = EmsSim.NextEventDelay(_hoursAbs % 24.0, _emsRng)
+                    / WeatherSim.EmsCalls(_weatherCur);
                 _emsRng = _emsRng * 1664525u + 1013904223u;
                 uint roll = (_emsRng >> 8) % 100u;
+                // Ф17.7: в дождь ДТП ×2 — Crash-зона растёт (30→45 %), Medical сжимается
+                uint crashBoundary = 100u - (uint)Math.Min(45f,
+                    30f * WeatherSim.AccidentMult(_weatherCur));
                 var kind = roll < 20u ? EmsSim.IncKind.Fire
                     : roll < 45u ? EmsSim.IncKind.Fight
-                    : roll < 70u ? EmsSim.IncKind.Medical
+                    : roll < crashBoundary ? EmsSim.IncKind.Medical
                     : EmsSim.IncKind.Crash;
                 var path = _carPaths[(int)((_emsRng >> 12) % (uint)_carPaths.Count)];
                 var pos = SamplePath(path, path.TotalLen * 0.5f, false, out _);
@@ -1755,6 +1772,42 @@ public static partial class LivingCity
                      $"{avgWallet:F0} ₡, обедов {EconomySim.LunchCount}, аренда " +
                      $"{EconomySim.RentPaidCount}/{EconomySim.RentDebtors}; " +
                      $"автопарк {(EconomySim.TransitProfitable() ? "окупается" : "в убытке")}");
+        }
+
+        // --- Ф17.7 (v0.92): погода ----------------------------------------------
+
+        /// <summary>Фронт погоды по сиду и часам города (WeatherSim, GDD §9.2):
+        /// смена визуального пресета через мост в Main, эффекты на симуляции,
+        /// метрики GOR_WEATHER_METRICS.</summary>
+        private void StepWeather(float dt)
+        {
+            var kind = WeatherSim.At(_weatherSeed, _hoursAbs,
+                System.Environment.GetEnvironmentVariable("GOR_WEATHER"));
+            int k = (int)kind;
+            if (k != _weatherLastKind)
+            {
+                if (_weatherLastKind != -1) _weatherFrontChanges++;
+                _weatherLastKind = k;
+                WeatherRequest = k; // мост: Main._Process вызовет SetWeather
+                if (_weatherFrontChanges > 0)
+                    GD.Print($"[weather] фронт: {WeatherSim.Ru(kind)} " +
+                             $"(смен {_weatherFrontChanges})");
+            }
+            _weatherCur = kind;
+
+            _weatherMetricTimer += dt;
+            if (_weatherMetricTimer < 10f) return;
+            _weatherMetricTimer = 0f;
+            if (System.Environment.GetEnvironmentVariable("GOR_WEATHER_METRICS") != "1")
+                return;
+            GD.Print($"[weather-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                     $"{WeatherSim.Ru(kind)} — скорость машин " +
+                     $"×{WeatherSim.SpeedFactor(kind):F2}, пешеходы скрыты " +
+                     $"{WeatherSim.HiddenPct(kind):0}%, вызовы " +
+                     $"×{WeatherSim.EmsCalls(kind):F1}, ДТП " +
+                     $"×{WeatherSim.AccidentMult(kind):F0}, спрос такси " +
+                     $"×{WeatherSim.TaxiDemand(kind):F0}; смен фронта " +
+                     $"{_weatherFrontChanges}");
         }
 
         /// <summary>Ближайшая остановка маршрута к позиции автобуса (dist).</summary>
@@ -1975,7 +2028,8 @@ public static partial class LivingCity
                         Math.Clamp(dt * 2.5f, 0f, 1f));
 
                     // Ф16.8: проверка дистанции до впереди идущего транспорта в той же полосе
-                    float desiredSpeed = st.Speed;
+                    // Ф17.7: погода — торможение +30 % в дождь, −40 % в туман (GDD §9.2)
+                    float desiredSpeed = st.Speed * WeatherSim.SpeedFactor(_weatherCur);
                     for (int j = 0; j < states.Count; j++)
                     {
                         if (j == i) continue;
@@ -2071,6 +2125,7 @@ public static partial class LivingCity
             StepResidents(dt);
             StepEms(dt);
             StepEconomy(dt);
+            StepWeather(dt);
 
             for (int i = 0; i < _wheels.Count; i++)
                 _wheels[i].Rotation = new Vector3(0f, 0f, _time * 0.14f);

@@ -338,6 +338,10 @@ public static partial class LivingCity
                 for (int i = 0; i < states.Count; i++)
                 {
                     var st = states[i];
+                    // Ф17.7 (v0.92): часть пешеходов «спряталась» от погоды
+                    // (GDD §9.2: облачно −10 %, дождь −30 %, туман −40 %) —
+                    // детерминированно по индексу, без RNG
+                    if (WeatherSim.IsHidden(i, _weatherCur)) continue;
                     bool walking = true;
                     if (st.DwellTimer > 0f)
                     {

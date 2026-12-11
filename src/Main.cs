@@ -1750,6 +1750,29 @@ public partial class Main : Node3D
         GD.Print($"[hotkey] время суток: {_curTimePreset} ({_daytimeHour:F1} ч)");
     }
 
+    /// <summary>Ф17.7 (v0.92): установить погоду извне (фронт WeatherSim) —
+    /// плавный переход той же механикой, что и ручной цикл (Shift+W).</summary>
+    public void SetWeather(GfxEnvironment.WeatherPreset w)
+    {
+        if (_weatherLerp < 1f) _curWeather = _targetWeather; // добить прошлый переход
+        if (w != _targetWeather)
+        {
+            _curWeather = _targetWeather;
+            _targetWeather = w;
+            _weatherLerp = 0f;
+        }
+        if (w == GfxEnvironment.WeatherPreset.Rain && _rainNode == null)
+        {
+            _rainNode = GfxEnvironment.CreateRainEmitter();
+            AddChild(_rainNode);
+        }
+        if (_rainNode != null)
+            _rainNode.Emitting = w == GfxEnvironment.WeatherPreset.Rain;
+        if (_worldEnv?.Environment != null)
+            _worldEnv.Environment.FogEnabled =
+                w != GfxEnvironment.WeatherPreset.Clear;
+    }
+
     private void CycleWeatherPreset()
     {
         if (_weatherLerp >= 1f)
@@ -1828,6 +1851,13 @@ public partial class Main : Node3D
 
         // Ф17.3: часы города для суточного цикла жителей (источник — время суток)
         if (_livingCity != null) _livingCity.CityHours = _daytimeHour;
+
+        // Ф17.7 (v0.92): фронт погоды от WeatherSim → плавный визуальный переход
+        if (LivingCity.WeatherRequest >= 0)
+        {
+            SetWeather((GfxEnvironment.WeatherPreset)LivingCity.WeatherRequest);
+            LivingCity.WeatherRequest = -1;
+        }
 
         // Ф17.4: игрок-пассажир автобуса (E у остановившегося — сесть/выйти)
         if (_livingCity != null && _agent != null)
@@ -5375,6 +5405,47 @@ public partial class Main : Node3D
         Check("Ф17.6: детерминизм экономики — два одинаковых потока сходятся",
             walletSum1 == EconomySim.WalletSum && detWallet == detWallet2
                 ? 1 : 0, 1, 0.1);
+
+        // Ф17.7 (v0.92): WeatherSim — фронты, оверрайд, факторы §9.2
+        var frontA = new System.Text.StringBuilder();
+        var frontB = new System.Text.StringBuilder();
+        for (int h = 0; h < 72; h++)
+        {
+            frontA.Append((int)WeatherSim.Front(20261211u, h)).Append(',');
+            frontB.Append((int)WeatherSim.Front(20261211u, h)).Append(',');
+        }
+        Check("Ф17.7: детерминизм фронта — два прогона 72 ч совпадают",
+            frontA.ToString() == frontB.ToString() ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.7: оверрайд GOR_WEATHER фиксирует состояние (сильнее фронта)",
+            WeatherSim.At(20261211u, 30.0, "rain") == WeatherSim.WKind.Rain &&
+            WeatherSim.At(20261211u, 30.0, "fog") == WeatherSim.WKind.Fog &&
+            WeatherSim.At(20261211u, 999.0, "clear") == WeatherSim.WKind.Clear
+                ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.7: факторы дождя — скорость ×0.77, скрыто 30%, вызовы ×1.3, ДТП ×2, такси ×2",
+            WeatherSim.SpeedFactor(WeatherSim.WKind.Rain) == 0.77f &&
+            WeatherSim.HiddenPct(WeatherSim.WKind.Rain) == 30f &&
+            WeatherSim.EmsCalls(WeatherSim.WKind.Rain) == 1.3f &&
+            WeatherSim.AccidentMult(WeatherSim.WKind.Rain) == 2f &&
+            WeatherSim.TaxiDemand(WeatherSim.WKind.Rain) == 2f ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.7: факторы тумана — скорость ×0.6, скрыто 40%, вызовы и ДТП в норме",
+            WeatherSim.SpeedFactor(WeatherSim.WKind.Fog) == 0.60f &&
+            WeatherSim.HiddenPct(WeatherSim.WKind.Fog) == 40f &&
+            WeatherSim.EmsCalls(WeatherSim.WKind.Fog) == 1f &&
+            WeatherSim.AccidentMult(WeatherSim.WKind.Fog) == 1f ? 1 : 0, 1, 0.1);
+
+        var states48 = new System.Collections.Generic.HashSet<int>();
+        for (int h = 0; h < 48; h++) states48.Add((int)WeatherSim.Front(20261211u, h));
+        Check("Ф17.7: 48-часовой сценарий содержит ≥2 состояния погоды",
+            states48.Count >= 2 ? 1 : 0, 1, 0.1);
+
+        bool anyHiddenClear = false; bool hiddenStable = false;
+        for (int i = 0; i < 500; i++) anyHiddenClear |= WeatherSim.IsHidden(i, WeatherSim.WKind.Clear);
+        hiddenStable = WeatherSim.IsHidden(7, WeatherSim.WKind.Rain) == WeatherSim.IsHidden(7, WeatherSim.WKind.Rain);
+        Check("Ф17.7: скрытие пешеходов — при «ясно» никого, детерминировано по индексу",
+            !anyHiddenClear && hiddenStable ? 1 : 0, 1, 0.1);
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.
