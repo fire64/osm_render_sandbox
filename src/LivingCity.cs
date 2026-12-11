@@ -394,6 +394,13 @@ public static partial class LivingCity
     }
 
     /// <summary>Сэмплирует позицию и единичный вектор направления вдоль маршрута.</summary>
+    /// <summary>Ф17.9: тестовый хелпер ленты (та же логика FIFO, что в Node).</summary>
+    public static void TickerAddForTest(List<(string Text, double At)> list, string text, double at)
+    {
+        list.Add(($"{(int)(at % 24.0):00}:{(int)((at % 24.0) % 1.0 * 60.0):00} · {text}", at));
+        while (list.Count > 6) list.RemoveAt(0);
+    }
+
     public static Vector3 SamplePath(TrafficPath path, float dist,
         bool reverseDir, out Vector3 forward, float? laneOffsetOverride = null)
     {
@@ -1042,7 +1049,9 @@ public static partial class LivingCity
         public void Initialize(OsmMeshBuilder.Result res, bool night)
         {
             var cars = SpawnVehicles(res.TrafficPaths, TrafficKind.Car,
-                EnvInt("GOR_TRAFFIC_CARS", 220), CarPalette, night, "traffic_cars");
+                (int)MathF.Round(EnvInt("GOR_TRAFFIC_CARS", 220) *
+                    EconomySim.TrafficDemand(CityHours % 24.0)), CarPalette, night, "traffic_cars",
+                CityHours % 24.0);
             CarCount = cars;
 
             // Ф17.2 (v0.87): TrafficSim v1 — машины едут по звеньям графа
@@ -1089,10 +1098,14 @@ public static partial class LivingCity
                 new(0.88f, 0.88f, 0.90f),
                 new(0.18f, 0.56f, 0.34f),
             };
+            // Ф17.9 (v0.94): пулы × спрос §9.1 (от времени старта города)
+            double tod0 = CityHours % 24.0;
             BusCount = SpawnVehicles(ptPaths, TrafficKind.Bus,
-                EnvInt("GOR_PT_BUSES", 48), busPalette, night, "pt_buses");
+                (int)MathF.Round(EnvInt("GOR_PT_BUSES", 48) * EconomySim.BusPoolFactor(tod0)),
+                busPalette, night, "pt_buses");
             TrolleyCount = SpawnVehicles(ptPaths, TrafficKind.Trolleybus,
-                EnvInt("GOR_PT_TROLLEYS", 24), busPalette, night, "pt_trolleys");
+                (int)MathF.Round(EnvInt("GOR_PT_TROLLEYS", 24) * EconomySim.BusPoolFactor(tod0)),
+                busPalette, night, "pt_trolleys");
 
             var tramSource = ptPaths.Exists(p => p.Kind == TrafficKind.Tram) ? ptPaths : res.TrafficPaths;
             var trams = SpawnVehicles(tramSource, TrafficKind.Tram,
@@ -1109,7 +1122,9 @@ public static partial class LivingCity
                 new(0.92f, 0.78f, 0.12f), new(0.85f, 0.72f, 0.10f),
             };
             SpawnVehicles(res.TrafficPaths, TrafficKind.Car,
-                EnvInt("GOR_TAXI_COUNT", 20), taxiPalette, night, "taxi_cars");
+                (int)MathF.Round(EnvInt("GOR_TAXI_COUNT", 20) *
+                    EconomySim.TaxiDemand(CityHours % 24.0)), taxiPalette, night, "taxi_cars",
+                CityHours % 24.0);
 
             // Ф17.5 (v0.90): EMS — полиция/скорая/пожарная с мигалками
             InitEms(res.TrafficPaths, night);
@@ -1288,6 +1303,19 @@ public static partial class LivingCity
         public bool PlayerPresent;
         /// <summary>Мост из Main: игрок сидит в автобусе (Ф17.4).</summary>
         public bool PlayerInBus;
+        // Ф17.9 (v0.94): лента города (M6) — FIFO событий
+        private readonly List<(string Text, double At)> _ticker = new();
+        private string _tickerWindow = "";
+        private WeatherSim.WKind _tickerWeatherPrev = WeatherSim.WKind.Clear;
+        private Label _tickerLabel;
+        private float _tickerMetricTimer;
+
+        /// <summary>Добавить событие в ленту города (FIFO, ≤6 записей).</summary>
+        private void TickerPush(string text)
+        {
+            _ticker.Add(($"{(int)(_hoursAbs % 24.0):00}:{(int)((_hoursAbs % 24.0) % 1.0 * 60.0):00} · {text}", _hoursAbs));
+            while (_ticker.Count > 6) _ticker.RemoveAt(0);
+        }
 
         public int ResidentCount => _residents?.Count ?? 0;
 
@@ -1895,11 +1923,10 @@ public static partial class LivingCity
                         if (k && !_numPrev[n])
                         {
                             (string nm, float pr) = EconomySim.ShopMenu[n - 1];
-                            _toastTimer = 3f;
-                            _toastText = EconomySim.Purchase(pr)
-                                ? $"Куплено: {nm} ({pr:0} ₡) — кошелёк {EconomySim.PlayerWallet:0} ₡"
-                                : $"Не хватает ₡: «{nm}» стоит {pr:0} ₡, на кошельке {EconomySim.PlayerWallet:0} ₡";
                             RefreshMenu();
+                            ShowToast(EconomySim.Purchase(pr)
+                                ? $"Куплено: {nm} ({pr:0} ₡) — кошелёк {EconomySim.PlayerWallet:0} ₡"
+                                : $"Не хватает ₡: «{nm}» стоит {pr:0} ₡, на кошельке {EconomySim.PlayerWallet:0} ₡");
                             _numPrev[n] = k;
                             break;
                         }
@@ -1912,19 +1939,17 @@ public static partial class LivingCity
                     bool k2 = Input.IsKeyPressed(Key.Key2);
                     if (k1 && !_numPrev[1])
                     {
-                        _toastTimer = 3f;
-                        _toastText = EconomySim.Atm(EconomySim.AtmOp.Withdraw, 50f)
-                            ? $"Снято 50 ₡ — кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡"
-                            : $"Снятие невозможно: на счёте {EconomySim.PlayerBank:0} ₡";
                         RefreshMenu();
+                        ShowToast(EconomySim.Atm(EconomySim.AtmOp.Withdraw, 50f)
+                            ? $"Снято 50 ₡ — кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡"
+                            : $"Снятие невозможно: на счёте {EconomySim.PlayerBank:0} ₡");
                     }
                     else if (k2 && !_numPrev[2])
                     {
-                        _toastTimer = 3f;
-                        _toastText = EconomySim.Atm(EconomySim.AtmOp.Deposit, 50f)
-                            ? $"Внесено 50 ₡ — кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡"
-                            : $"Внесение невозможно: на кошельке {EconomySim.PlayerWallet:0} ₡";
                         RefreshMenu();
+                        ShowToast(EconomySim.Atm(EconomySim.AtmOp.Deposit, 50f)
+                            ? $"Внесено 50 ₡ — кошелёк {EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡"
+                            : $"Внесение невозможно: на кошельке {EconomySim.PlayerWallet:0} ₡");
                     }
                     _numPrev[1] = k1;
                     _numPrev[2] = k2;
@@ -2029,13 +2054,82 @@ public static partial class LivingCity
                 };
                 _interactLabel.LabelSettings = ls;
                 _interactLabel.Position = new Vector2(16, 106);
-                _interactLayer.AddChild(_interactLabel);
+                _tickerLabel = new Label();
+                _tickerLabel.LabelSettings = new LabelSettings
+                {
+                    FontSize = 14,
+                    FontColor = new Color(0.9f, 0.93f, 1f),
+                    OutlineSize = 5,
+                    OutlineColor = new Color(0f, 0f, 0f, 0.9f),
+                };
+                _tickerLabel.Position = new Vector2(16, 790);
+                _interactLayer.AddChild(_tickerLabel);
                 AddChild(_interactLayer);
             }
             string text = _interactMenu.Length > 0 ? _menuText : _hintText;
             if (_toastTimer > 0f && _toastText.Length > 0)
                 text = text.Length > 0 ? _toastText + "\n" + text : _toastText;
             if (_interactLabel.Text != text) _interactLabel.Text = text;
+        }
+
+        /// <summary>Тост игроку + запись в ленту города (Ф17.9).</summary>
+        private void ShowToast(string text)
+        {
+            _toastText = text;
+            _toastTimer = 3f;
+            TickerPush(text);
+        }
+
+        /// <summary>Ф17.9 (v0.94): лента города (M6) — смена окна спроса §9.1
+        /// и фронта погоды; HUD-лейбл последних 3 событий (создаётся в
+        /// UpdateInteractHud); GOR_TICKER_METRICS=1 — печать раз в 10 с.</summary>
+        private void StepTicker(float dt)
+        {
+            string win = EconomySim.DemandWindowName(_hoursAbs % 24.0);
+            if (_tickerWindow.Length == 0)
+            {
+                _tickerWindow = win;
+                TickerPush($"Старт города: {win}");
+            }
+            else if (win != _tickerWindow)
+            {
+                _tickerWindow = win;
+                TickerPush(win);
+            }
+            if (_weatherCur != _tickerWeatherPrev)
+            {
+                string w = _weatherCur switch
+                {
+                    WeatherSim.WKind.Rain => "дождь: торможение +30 %",
+                    WeatherSim.WKind.Fog => "туман: скорость −40 %",
+                    WeatherSim.WKind.Overcast => "облачно",
+                    _ => "ясно",
+                };
+                TickerPush($"Погода: {w}");
+                _tickerWeatherPrev = _weatherCur;
+            }
+
+            _tickerMetricTimer += dt;
+            if (_tickerMetricTimer >= 10f)
+            {
+                _tickerMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable("GOR_TICKER_METRICS") == "1")
+                {
+                    var sb = new System.Text.StringBuilder("[ticker-metrics] ");
+                    for (int i = Math.Max(0, _ticker.Count - 3); i < _ticker.Count; i++)
+                        sb.Append(_ticker[i].Text).Append(" | ");
+                    GD.Print(sb.ToString());
+                }
+            }
+
+            if (_tickerLabel != null)
+            {
+                var sb2 = new System.Text.StringBuilder();
+                for (int i = Math.Max(0, _ticker.Count - 3); i < _ticker.Count; i++)
+                    sb2.AppendLine(_ticker[i].Text);
+                string txt = sb2.ToString().TrimEnd();
+                if (_tickerLabel.Text != txt) _tickerLabel.Text = txt;
+            }
         }
 
         /// <summary>Ближайшая остановка маршрута к позиции автобуса (dist).</summary>
@@ -2102,7 +2196,7 @@ public static partial class LivingCity
         }
 
         private int SpawnVehicles(List<TrafficPath> allPaths, TrafficKind kind,
-            int maxCount, Color[] palette, bool night, string nodeName)
+            int maxCount, Color[] palette, bool night, string nodeName, double tod = 12.0)
         {
             if (maxCount <= 0 || allPaths == null) return 0;
             var paths = new List<TrafficPath>();
@@ -2117,9 +2211,11 @@ public static partial class LivingCity
             }
             if (paths.Count == 0 || totalLen < 1f) return 0;
 
+            // Ф17.9 (v0.94): спрос §9.1 — плотность потока (spacing / спрос):
+            // пик 08:00 → 34 м (больше машин), ночь → 96 м (меньше)
             float avgSpacing = kind switch
             {
-                TrafficKind.Car => 48f,
+                TrafficKind.Car => 48f / MathF.Max(0.4f, EconomySim.TrafficDemand(tod)),
                 TrafficKind.Tram => 110f,
                 _ => 180f,
             };
@@ -2355,6 +2451,7 @@ public static partial class LivingCity
             StepEconomy(dt);
             StepWeather(dt);
             StepInteraction(dt);
+            StepTicker(dt);
 
             for (int i = 0; i < _wheels.Count; i++)
                 _wheels[i].Rotation = new Vector3(0f, 0f, _time * 0.14f);

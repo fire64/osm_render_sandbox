@@ -192,6 +192,46 @@ public static class EconomySim
         return 15f;
     }
 
+    /// <summary>Спрос трафика по часам §9.1 (столбец «Трафик») — множитель
+    /// спавн-пула: 05–07 → 0.7 (доставки), 07–09 и 17–19 → 1.4 (пик),
+    /// 12–13 → 1.1 (обеденный всплеск), 19–23 → 0.9, 23–05 → 0.5, иначе 1.0.</summary>
+    public static float TrafficDemand(double tod)
+    {
+        if (tod >= 23.0 || tod < 5.0) return 0.5f;
+        if ((tod >= 7.0 && tod < 9.0) || (tod >= 17.0 && tod < 19.0)) return 1.4f;
+        if (tod >= 5.0 && tod < 7.0) return 0.7f;
+        if (tod >= 12.0 && tod < 13.0) return 1.1f;
+        if (tod >= 19.0 && tod < 23.0) return 0.9f;
+        return 1.0f;
+    }
+
+    /// <summary>Такси-спрос §9.1: ночь 23–05 — «такси-доминант» → ×2.</summary>
+    public static float TaxiDemand(double tod) =>
+        (tod >= 23.0 || tod < 5.0) ? 2.0f : 1.0f;
+
+    /// <summary>Множитель пула ОТ от интервала §9.1: 10 мин → 1.5 (пик),
+    /// 20 → 0.8 (раннее утро), 30 → 0.5 (ночь), 15 → 1.0 (день/вечер).</summary>
+    public static float BusPoolFactor(double tod) =>
+        TransitIntervalMin(tod) switch
+        {
+            10f => 1.5f,
+            20f => 0.8f,
+            30f => 0.5f,
+            _ => 1.0f,
+        };
+
+    /// <summary>Короткое имя окна суточного цикла §9.1 (для ленты города).</summary>
+    public static string DemandWindowName(double tod)
+    {
+        if (tod >= 23.0 || tod < 5.0) return "Ночь: такси-доминант, ОТ 30 мин";
+        if (tod >= 7.0 && tod < 9.0) return "Пик: трафик +40 %, ОТ 10 мин";
+        if (tod >= 17.0 && tod < 19.0) return "Вечерний пик: трафик +40 %, ОТ 10 мин";
+        if (tod >= 5.0 && tod < 7.0) return "Утро: доставки, ОТ 20 мин";
+        if (tod >= 12.0 && tod < 13.0) return "Обеденный всплеск";
+        if (tod >= 19.0 && tod < 23.0) return "Вечер: досуг, ОТ 15 мин";
+        return "Рабочий день";
+    }
+
     /// <summary>Сброс состояния игрока (самотест между сценариями).</summary>
     public static void ResetPlayer()
     {

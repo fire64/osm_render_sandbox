@@ -26,9 +26,12 @@ public static class TransitSim
         FareRevenue = 0f;
     }
 
-    /// <summary>Интервал расписания, игровых минут: 10–20 днём, 30 вечером/ночью.</summary>
+    /// <summary>Интервал расписания, игровых минут (GDD §9.1): 05–07 → 20,
+    /// 07–09 и 17–19 → 10 (пик), 09–19 и 19–23 → 15, 23–05 → 30. Ф17.9:
+    /// единый источник с EconomySim.TransitIntervalMin (меню остановки v0.93
+    /// и метрики ОТ показывают одно значение).</summary>
     public static double HeadwayMinutes(double tod) =>
-        (tod >= 7.0 && tod < 21.0) ? 14.0 : 30.0;
+        EconomySim.TransitIntervalMin(tod);
 
     /// <summary>Двери открыты (автобус на остановке) и есть место?
     /// busDwellSq — квадрат расстояния автобус↔житель.</summary>

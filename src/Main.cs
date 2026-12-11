@@ -5185,9 +5185,11 @@ public partial class Main : Node3D
             crossingsWaited > 0 ? 1 : 0, 1, 0.1);
 
         // Ф17.4 (v0.89): TransitSim — расписание, пассажиры, оплата
-        Check("Ф17.4: расписание ОТ — интервал 14 мин днём / 30 мин вечером",
-            TransitSim.HeadwayMinutes(12.0) == 14.0 &&
-            TransitSim.HeadwayMinutes(22.0) == 30.0 ? 1 : 0, 1, 0.1);
+        Check("Ф17.4/17.9: расписание ОТ §9.1 — пик 10 / день 15 / ночь 30 мин",
+            TransitSim.HeadwayMinutes(8.0) == 10.0 &&
+            TransitSim.HeadwayMinutes(12.0) == 15.0 &&
+            TransitSim.HeadwayMinutes(22.0) == 15.0 &&
+            TransitSim.HeadwayMinutes(2.0) == 30.0 ? 1 : 0, 1, 0.1);
 
         TransitSim.ResetStats();
         PedSim.ResetStats();
@@ -5490,6 +5492,32 @@ public partial class Main : Node3D
             EconomySim.TransitIntervalMin(18.0) == 10f &&
             EconomySim.TransitIntervalMin(21.0) == 15f &&
             EconomySim.TransitIntervalMin(2.0) == 30f ? 1 : 0, 1, 0.1);
+
+        // Ф17.9 (v0.94): спрос §9.1 + лента города M6
+        Check("Ф17.9: TrafficDemand §9.1 — пики 1.4, обед 1.1, утро 0.7, вечер 0.9, ночь 0.5",
+            EconomySim.TrafficDemand(8.0) == 1.4f && EconomySim.TrafficDemand(18.0) == 1.4f &&
+            EconomySim.TrafficDemand(12.5) == 1.1f && EconomySim.TrafficDemand(6.5) == 0.7f &&
+            EconomySim.TrafficDemand(21.0) == 0.9f && EconomySim.TrafficDemand(2.0) == 0.5f &&
+            EconomySim.TrafficDemand(10.0) == 1.0f ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.9: такси-спрос ночь ×2 (такси-доминант 23–05), днём 1.0; пул ОТ по интервалу",
+            EconomySim.TaxiDemand(2.0) == 2.0f && EconomySim.TaxiDemand(14.0) == 1.0f &&
+            EconomySim.BusPoolFactor(8.0) == 1.5f && EconomySim.BusPoolFactor(6.5) == 0.8f &&
+            EconomySim.BusPoolFactor(2.0) == 0.5f && EconomySim.BusPoolFactor(12.0) == 1.0f ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.9: имя окна §9.1 — осмысленное для всех 8 окон",
+            EconomySim.DemandWindowName(2.0).Contains("такси") &&
+            EconomySim.DemandWindowName(8.0).Contains("Пик") &&
+            EconomySim.DemandWindowName(18.0).Contains("пик") &&
+            EconomySim.DemandWindowName(12.5).Contains("Обед") &&
+            EconomySim.DemandWindowName(10.0).Length > 0 ? 1 : 0, 1, 0.1);
+
+        var tk = new List<(string Text, double At)>();
+        for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
+        Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
+            tk.Count == 6 && tk[0].Text.EndsWith("событие 3") &&
+            tk[5].Text.EndsWith("событие 8") && tk[5].Text.StartsWith("04:") ? 1 : 0, 1, 0.1);
+
         EconomySim.ResetPlayer();
 
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
