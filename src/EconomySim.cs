@@ -205,6 +205,11 @@ public static class EconomySim
         return 1.0f;
     }
 
+    // Ф17.13 (v0.98, GDD §13.2-сценарий 2): дождь во вторник — «в кафе
+    // цены +10 %»; витрина кафе применяет CafePrice к базовой цене
+    public static bool RainMarkup;
+    public static float CafePrice(float basePrice) => RainMarkup ? basePrice * 1.1f : basePrice;
+
     /// <summary>Такси-спрос §9.1: ночь 23–05 — «такси-доминант» → ×2.</summary>
     public static float TaxiDemand(double tod) =>
         (tod >= 23.0 || tod < 5.0) ? 2.0f : 1.0f;

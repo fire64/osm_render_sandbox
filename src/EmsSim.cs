@@ -16,7 +16,7 @@ public static class EmsSim
 {
     public enum UnitKind { Police = 0, Ambulance = 1, Firetruck = 2, Swat = 3 }
     public enum UnitState { Idle, Dispatched, OnScene, Returning }
-    public enum IncKind { Fire = 0, Fight = 1, Medical = 2, Crash = 3, Hoax = 4 }
+    public enum IncKind { Fire = 0, Fight = 1, Medical = 2, Crash = 3, Hoax = 4, Theft = 5 }
 
     public sealed class Unit
     {
@@ -91,6 +91,10 @@ public static class EmsSim
         >= 6 => 6, >= 5 => 4, >= 4 => 2, _ => 0,
     };
 
+    // Ф17.13 (v0.98, GDD §13.2-сценарий 2): «дождь замедлил — честное время»
+    // — юниты в дождь тратят на 25 % больше времени в пути (ставит StepEms)
+    public static bool RainSlowdown;
+
     private static float _hideTimer;
 
     /// <summary>Шаг деэскалации (GDD §6.2): пока нарушитель вне видимости
@@ -159,7 +163,7 @@ public static class EmsSim
     {
         IncKind.Fire => UnitKind.Firetruck,
         IncKind.Medical => UnitKind.Ambulance,
-        _ => UnitKind.Police,   // Fight, Crash, Hoax
+        _ => UnitKind.Police,   // Fight, Crash, Hoax, Theft (кража — §13.2-сценарий 3)
     };
 
     public static float SceneTime(IncKind kind) => kind switch
@@ -168,6 +172,7 @@ public static class EmsSim
         IncKind.Crash => 240f,
         IncKind.Medical => 180f,
         IncKind.Fight => 120f,
+        IncKind.Theft => 90f,     // кража из машины — осмотр, опрос свидетелей
         _ => 30f,                 // Hoax
     };
 
@@ -212,8 +217,9 @@ public static class EmsSim
         switch (u.State)
         {
             case UnitState.Dispatched:
-                u.TravelTime += dt;
-                TravelSum += dt; TravelN++;
+                float dtc = dt * (RainSlowdown ? 1.25f : 1f);
+                u.TravelTime += dtc;
+                TravelSum += dtc; TravelN++;
                 if (dist < 40f)
                 {
                     u.State = UnitState.OnScene;

@@ -1762,6 +1762,10 @@ public static partial class LivingCity
         /// авто-112, статусы юнитов (EmsSim — чистая логика), мигалки.</summary>
         private void StepEms(float dt)
         {
+            // Ф17.13 (v0.98): дождь замедляет юниты и поднимает цены кафе
+            bool rain97 = _weatherCur == WeatherSim.WKind.Rain;
+            EmsSim.RainSlowdown = rain97;
+            EconomySim.RainMarkup = rain97;
             // Ф17.12 (v0.97): деэскалация §6.2 (в v1 видимости игрока нет —
             // глобальный розыск NPC тает по таймеру 30 с × 2^(n−1));
             // сон дома (сброс до 0) — v2, игрока нет
@@ -1968,10 +1972,11 @@ public static partial class LivingCity
                 _time >= 25f)
             {
                 _autoBuyDone = true;
-                (string nm, float pr) = EconomySim.ShopMenu[1]; // кофе 3 ₡ (§8.1)
+                (string nm, float nmPr) = EconomySim.ShopMenu[1]; // кофе 3 ₡ (§8.1)
+                float pr = EconomySim.CafePrice(nmPr);   // Ф17.13: +10 % в дождь
                 bool ok = EconomySim.Purchase(pr);
-                GD.Print($"[shop-metrics] CI-автопокупка: {nm} {pr:0} ₡ → " +
-                    $"{(ok ? "ok" : "отказ")}; кошелёк {EconomySim.PlayerWallet:0} ₡, " +
+                GD.Print($"[shop-metrics] CI-автопокупка: {nm} {pr:0.0} ₡ → " +
+                    $"{(ok ? "ok" : "отказ")}; кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
                     $"банк {EconomySim.PlayerBank:0} ₡, выручка витрин " +
                     $"{EconomySim.ShopRevenue:0} ₡, покупок {EconomySim.Purchases}");
             }
@@ -2006,11 +2011,12 @@ public static partial class LivingCity
                         bool k = Input.IsKeyPressed((Key)((int)Key.Key1 + n - 1));
                         if (k && !_numPrev[n])
                         {
-                            (string nm, float pr) = EconomySim.ShopMenu[n - 1];
+                            (string nm, float pr0) = EconomySim.ShopMenu[n - 1];
+                            float pr = EconomySim.CafePrice(pr0);   // Ф17.13
                             RefreshMenu();
                             ShowToast(EconomySim.Purchase(pr)
-                                ? $"Куплено: {nm} ({pr:0} ₡) — кошелёк {EconomySim.PlayerWallet:0} ₡"
-                                : $"Не хватает ₡: «{nm}» стоит {pr:0} ₡, на кошельке {EconomySim.PlayerWallet:0} ₡");
+                                ? $"Куплено: {nm} ({pr:0.0} ₡) — кошелёк {EconomySim.PlayerWallet:0} ₡"
+                                : $"Не хватает ₡: «{nm}» стоит {pr:0.0} ₡, на кошельке {EconomySim.PlayerWallet:0} ₡");
                             _numPrev[n] = k;
                             break;
                         }

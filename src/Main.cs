@@ -5634,6 +5634,49 @@ public partial class Main : Node3D
             EmsSim.WantedLevel == 0 ? 1 : 0, 1, 0.1);
         EmsSim.ResetStats();
 
+        // Ф17.13 (v0.98, GDD §13.2): три сквозных сценария как автотесты.
+        // Честные v2-хвосты: школьно-дворовые пики PedSim, физические
+        // блок-посты, эвакуатор/мульти-род диспетчеризации, затор-диссипация,
+        // таксист-игрок — отмечены в ROADMAP, здесь связность машинных хвостов.
+        var rC1 = resA[Math.Min(0, resA.Count - 1)];
+        rC1.Phase = ResPhase.AtStop;
+        Check("Ф17.13-С1 «Понедельник 07:30»: пик 1.4, такси ещё дневное, автобус полон — 30-й пассажир сел, 31-й нет",
+            EconomySim.TrafficDemand(7.5) == 1.4f && EconomySim.TaxiDemand(7.5) == 1.0f &&
+            TransitSim.TryBoard(rC1, true, 4f, 29) && !TransitSim.TryBoard(rC1, true, 4f, 30) ? 1 : 0, 1, 0.1);
+
+        EmsSim.ResetStats();
+        var incC2 = EmsSim.Report(EmsSim.IncKind.Crash, new Vector3(100, 0, 100), 10.0, 1);
+        var uC2 = new EmsSim.Unit { Id = 0, Kind = EmsSim.UnitKind.Police, Pos = new Vector3(0, 0, 0) };   // Crash → полиция (мульти-род §6.6 — v2)
+        var sentC2 = EmsSim.Dispatch(incC2, new List<EmsSim.Unit> { uC2 }, u => u.Pos);
+        EmsSim.StepUnit(uC2, incC2, 100f, 1000f);   // не доехал — копим время
+        bool clear100 = uC2.TravelTime == 100f;
+        EmsSim.RainSlowdown = true;
+        uC2.TravelTime = 0f; uC2.State = EmsSim.UnitState.Dispatched;
+        EmsSim.StepUnit(uC2, incC2, 100f, 1000f);
+        bool rain125 = uC2.TravelTime == 125f;
+        EmsSim.RainSlowdown = false;
+        EconomySim.RainMarkup = true;
+        bool cafe33 = MathF.Abs(EconomySim.CafePrice(3f) - 3.3f) < 0.01f;   // 3×1.1 не точен в float
+        EconomySim.RainMarkup = false;
+        bool cafe30 = EconomySim.CafePrice(3f) == 3.0f;
+        Check("Ф17.13-С2 «Дождь во вторник»: вызовы ×1.3, юнит в дождь в пути 125 с вместо 100, кафе 3.3 ₡ вместо 3 ₡",
+            WeatherSim.EmsCalls(WeatherSim.WKind.Rain) == 1.3f && sentC2.Count == 1 &&
+            clear100 && rain125 && cafe33 && cafe30 ? 1 : 0, 1, 0.1);
+
+        EmsSim.ResetStats();
+        var incC3 = EmsSim.Report(EmsSim.IncKind.Theft, new Vector3(50, 0, 50), 23.5, 2);
+        var uC3 = new EmsSim.Unit { Id = 1, Kind = EmsSim.UnitKind.Police, Pos = new Vector3(60, 0, 50) };
+        var sentC3 = EmsSim.Dispatch(incC3, new List<EmsSim.Unit> { uC3 }, u => u.Pos);
+        EmsSim.AddWanted(3);                        // кража замечена — 3★
+        EmsSim.StepWanted(121f, visible: false);    // ушёл из видимости >120 с
+        Check("Ф17.13-С3 «Ночь пятницы»: витрины горят 23:30, такси ×2, кража → полиция выехала, 3★ тают в 2★",
+            DynamicSky.Evaluate(23.5f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).WindowFactor == 1f &&
+            EconomySim.TaxiDemand(23.5) == 2.0f && sentC3.Count == 1 &&
+            sentC3[0].Kind == EmsSim.UnitKind.Police &&
+            EmsSim.WantedLevel == 2 ? 1 : 0, 1, 0.1);
+        EmsSim.ResetStats();
+        EconomySim.RainMarkup = false;
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
