@@ -117,7 +117,12 @@ public partial class Main : Node3D
     private LineEdit _searchInput;
     private ItemList _searchList;
     private List<FlightSearch.SearchEntry> _searchHits = new();   // для адаптивной дистанции теней
-    private bool Night => GfxEnvironment.IsLitMode(_curTimePreset);   // Ф5.3 + Ф10.8 (dusk|night)
+    // Ф17.10 (v0.95): при заданном GOR_DAYTIME фаза огней города берётся из
+    // DynamicSky.Evaluate (§9.1: витрины/фонари горят 19–23, окна 19:30–05:30),
+    // иначе — от пресета GOR_TIME (dusk|night), как раньше.
+    private bool _nightOverride;
+    private bool _nightState;
+    private bool Night => _nightOverride ? _nightState : GfxEnvironment.IsLitMode(_curTimePreset);   // Ф5.3 + Ф10.8 (dusk|night)
     private SettingsMenu _settingsMenu;
     private RenderSettings _renderSettings;
     private bool _infoWasVisible;
@@ -1164,12 +1169,14 @@ public partial class Main : Node3D
         {
             _daytimeHour = parsedH;
             _daytimeAuto = autoCycle;
+            _nightOverride = true;
         }
         if (float.TryParse(System.Environment.GetEnvironmentVariable("GOR_DAYTIME_SPEED"),
             System.Globalization.NumberStyles.Any,
             System.Globalization.CultureInfo.InvariantCulture, out float spd) && spd >= 0f)
             _daytimeSpeed = spd;
         var stInit = DynamicSky.Evaluate(_daytimeHour, _curWeather, _targetWeather, _weatherLerp);
+        _nightState = stInit.IsNightLights;
         if (_skyMode is DynamicSky.SkyMode.Layered or DynamicSky.SkyMode.Volumetric)
             env.Sky = new Sky { SkyMaterial = DynamicSky.CreateSkyMaterial(_skyMode, stInit) };
         if (DynamicSky.ParseDaytime(System.Environment.GetEnvironmentVariable("GOR_DAYTIME"), out _, out _))
@@ -1917,6 +1924,7 @@ public partial class Main : Node3D
         if (skyDirty && _worldEnv?.Environment != null)
         {
             var st = DynamicSky.Evaluate(_daytimeHour, _curWeather, _targetWeather, _weatherLerp);
+            _nightState = st.IsNightLights;
             DynamicSky.ApplyToScene(_worldEnv.Environment, _sunRef, _skyMode, st, _skyTimeSec);
         OsmMeshBuilder.SetNightEmission(st.IsNightLights, st.WindowFactor);
         SetNightLightsVisible(st.IsNightLights);
@@ -5511,6 +5519,13 @@ public partial class Main : Node3D
             EconomySim.DemandWindowName(18.0).Contains("пик") &&
             EconomySim.DemandWindowName(12.5).Contains("Обед") &&
             EconomySim.DemandWindowName(10.0).Length > 0 ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.10: огни §9.1 от времени — ночь 02:00/вечер 20:00 горят, день 12:00 нет; витрины полные 22:00, дневные 0",
+            DynamicSky.Evaluate(2.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).IsNightLights &&
+            DynamicSky.Evaluate(20.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).IsNightLights &&
+            !DynamicSky.Evaluate(12.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).IsNightLights &&
+            DynamicSky.Evaluate(22.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).WindowFactor == 1f &&
+            DynamicSky.Evaluate(12.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).WindowFactor == 0f ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

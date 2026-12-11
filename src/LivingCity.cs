@@ -1308,6 +1308,7 @@ public static partial class LivingCity
         private string _tickerWindow = "";
         private WeatherSim.WKind _tickerWeatherPrev = WeatherSim.WKind.Clear;
         private Label _tickerLabel;
+        private CanvasLayer _tickerLayer;
         private float _tickerMetricTimer;
 
         /// <summary>Добавить событие в ленту города (FIFO, ≤6 записей).</summary>
@@ -2054,16 +2055,6 @@ public static partial class LivingCity
                 };
                 _interactLabel.LabelSettings = ls;
                 _interactLabel.Position = new Vector2(16, 106);
-                _tickerLabel = new Label();
-                _tickerLabel.LabelSettings = new LabelSettings
-                {
-                    FontSize = 14,
-                    FontColor = new Color(0.9f, 0.93f, 1f),
-                    OutlineSize = 5,
-                    OutlineColor = new Color(0f, 0f, 0f, 0.9f),
-                };
-                _tickerLabel.Position = new Vector2(16, 790);
-                _interactLayer.AddChild(_tickerLabel);
                 AddChild(_interactLayer);
             }
             string text = _interactMenu.Length > 0 ? _menuText : _hintText;
@@ -2122,6 +2113,23 @@ public static partial class LivingCity
                 }
             }
 
+            if (_tickerLabel == null)
+            {
+                // Ф17.10 (v0.95): свой слой — лента видна в кадрах без
+                // интеракций/игрока (поза-кадры GOR_POSE)
+                _tickerLayer = new CanvasLayer { Layer = 4 };
+                _tickerLabel = new Label();
+                _tickerLabel.LabelSettings = new LabelSettings
+                {
+                    FontSize = 14,
+                    FontColor = new Color(0.9f, 0.93f, 1f),
+                    OutlineSize = 5,
+                    OutlineColor = new Color(0f, 0f, 0f, 0.9f),
+                };
+                _tickerLabel.Position = new Vector2(16, 790);
+                _tickerLayer.AddChild(_tickerLabel);
+                AddChild(_tickerLayer);
+            }
             if (_tickerLabel != null)
             {
                 var sb2 = new System.Text.StringBuilder();
