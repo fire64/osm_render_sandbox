@@ -1239,6 +1239,13 @@ public static partial class LivingCity
         private int _emsIncidentId;
         private float _emsMetricTimer;
 
+        // Ф17.6 (v0.91): экономика — бюджет города, аренда, суточный roll-up
+        private int _econLastDay = -1;
+        private int _econLastWeek = -1;
+        private float _econPrevFare;         // выручка ОТ на прошлый roll-up
+        private float _econPrevFines;        // штрафы полиции на прошлый roll-up
+        private float _econMetricTimer;
+
         public int ResidentCount => _residents?.Count ?? 0;
 
         private void InitResidents(OsmMeshBuilder.Result res)
@@ -1686,6 +1693,70 @@ public static partial class LivingCity
                      $"{EmsSim.FineMoney + EmsSim.HoaxFines * 20} ₡");
         }
 
+        // --- Ф17.6 (v0.91): экономика города -----------------------------------
+
+        /// <summary>Суточный roll-up бюджета (выручка ОТ + штрафы − содержание),
+        /// недельная аренда, метрики GOR_ECON_METRICS (GDD §8.6 — фон).</summary>
+        private void StepEconomy(float dt)
+        {
+            if (_residents == null || _residents.Count == 0) return;
+            double hoursAbs = _hoursAbs;
+            int day = (int)(hoursAbs / 24.0);
+
+            if (day != _econLastDay) // и в день 0 (CI стартует с 13:30 — ловушка day>0)
+            {
+                _econLastDay = day;
+                // приход: дельта выручки ОТ и штрафов полиции за сутки
+                float fare = TransitSim.FareRevenue - _econPrevFare;
+                float fines = EmsSim.FineMoney + EmsSim.HoaxFines * 20f
+                    - _econPrevFines;
+                _econPrevFare = TransitSim.FareRevenue;
+                _econPrevFines = EmsSim.FineMoney + EmsSim.HoaxFines * 20f;
+                EconomySim.RollUpCity(fare, MathF.Max(fines, 0f));
+                EconomySim.CollectTax(EnvInt("GOR_ECON_SHOPS", 12));
+                // расход: содержание служб и автопарка
+                int police = 0, amb = 0, fire = 0;
+                foreach (var u in _emsUnits)
+                    switch (u.Kind)
+                    {
+                        case EmsSim.UnitKind.Police: police++; break;
+                        case EmsSim.UnitKind.Ambulance: amb++; break;
+                        case EmsSim.UnitKind.Firetruck: fire++; break;
+                    }
+                EconomySim.ChargeUpkeep(police, amb, fire);
+                EconomySim.ChargeTransit(_busLines.Count,
+                    EnvInt("GOR_TAXI_COUNT", 20));
+            }
+
+            // аренда раз в игровую неделю: доля дома на каждого жильца
+            int week = (int)(hoursAbs / 168.0);
+            if (week != _econLastWeek && week > 0)
+            {
+                _econLastWeek = week;
+                var members = new Dictionary<int, int>();
+                foreach (var r in _residents)
+                    members[r.Household] = members.GetValueOrDefault(r.Household) + 1;
+                foreach (var r in _residents)
+                    EconomySim.TryRent(ref r.Wallet,
+                        EconomySim.RentShare(members.GetValueOrDefault(r.Household, 1)));
+            }
+
+            _econMetricTimer += dt;
+            if (_econMetricTimer < 10f) return;
+            _econMetricTimer = 0f;
+            if (System.Environment.GetEnvironmentVariable("GOR_ECON_METRICS") != "1")
+                return;
+            float avgWallet = EconomySim.WalletSum / _residents.Count;
+            GD.Print($"[econ-metrics] t_city={hoursAbs % 24.0:F1} ч: бюджет " +
+                     $"{EconomySim.CityBudget:0} ₡ (ОТ +{EconomySim.TransitIncome:0}, " +
+                     $"штрафы +{EconomySim.FinesIncome:0}, налоги " +
+                     $"+{EconomySim.TaxesIncome:0}, службы −{EconomySim.EmsCost:0}, " +
+                     $"автопарк −{EconomySim.TransitCost:0}); ср. кошелёк жителя " +
+                     $"{avgWallet:F0} ₡, обедов {EconomySim.LunchCount}, аренда " +
+                     $"{EconomySim.RentPaidCount}/{EconomySim.RentDebtors}; " +
+                     $"автопарк {(EconomySim.TransitProfitable() ? "окупается" : "в убытке")}");
+        }
+
         /// <summary>Ближайшая остановка маршрута к позиции автобуса (dist).</summary>
         private static int NearestStopIdx(BusLine line, float dist)
         {
@@ -1999,6 +2070,7 @@ public static partial class LivingCity
             StepPedestrians(dt);
             StepResidents(dt);
             StepEms(dt);
+            StepEconomy(dt);
 
             for (int i = 0; i < _wheels.Count; i++)
                 _wheels[i].Rotation = new Vector3(0f, 0f, _time * 0.14f);

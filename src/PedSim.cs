@@ -175,6 +175,8 @@ public sealed class Resident
     public double WakeAbs;            // подъём (абсолютные часы города)
     public double SleepAbs;           // отбой
     public double WorkEndAbs;         // конец смены
+    public float Wallet;              // кошелёк ₡ (M5, GDD §8.1: кошельки-числа)
+    public int LunchPaid = -1;        // день последнего обеда (-1 — не обедал)
     public double WaitTimer;          // ожидание (игровые часы)
 
     public int VisVariant, VisIdx;    // слот в MultiMesh-группе
@@ -288,8 +290,18 @@ public static class PedSim
                 break;
 
             case ResPhase.Work:
+                // обед в столовой (M5 §8.1/8.5): окно 12–14 ч, один раз в день;
+                // при редких кадрах окно может проскочить между тиками — ловим
+                // пересечение (prevTod < 14 && tod >= 12), как пережидания M2
+                double todEco = hoursAbs % 24.0;
+                double prevTodEco = (hoursAbs - dtHours) % 24.0;
+                int today = (int)(hoursAbs / 24.0);
+                if (r.LunchPaid != today && prevTodEco < 14.0 && todEco >= 12.0 &&
+                    EconomySim.TryLunch(todEco))
+                    r.LunchPaid = today;
                 if (hoursAbs >= r.WorkEndAbs)
                 {
+                    r.Wallet += EconomySim.PayWage(r.Shift); // зарплата смены (M5)
                     r.Route = graph.Route(r.WorkNode, r.HomeNode);
                     if (r.Route is { Count: >= 2 })
                     {

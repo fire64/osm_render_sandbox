@@ -1,0 +1,129 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+
+namespace GodotOsmRender;
+
+/// <summary>
+/// EconomySim (Ф17.6 M5 v0.91, GDD §8.1 + §8.5 + §8.6): лёгкая экономика NPC —
+/// кошельки-числа без полной бухгалтерии; траты и доходы видимы в поведении
+/// (не смог оплатить проезд → пошёл пешком — уже в TransitSim, не смог оплатить
+/// аренду → должник, выселение — v2). Городской бюджет — фон §8.6: выручка ОТ
+/// + штрафы + налоги магазинов → содержание служб; показатели для карты/новостей,
+/// не управляемый игроком бюджет. Чистые функции — самотест зовёт напрямую;
+/// привязка к жителям — LivingCity.StepEconomy.
+/// </summary>
+public static class EconomySim
+{
+    // --- Цены v1 (GDD §8.5, Ейск) ------------------------------------------
+    public const float BusFare = 2f;        // проезд в ОТ
+    public const float LunchPrice = 12f;    // обед в столовой
+    public const float RentPerWeek = 150f;  // аренда квартиры, ₡/нед
+    public const float ShopTax = 40f;       // условный налог магазина, ₡/нед
+
+    /// <summary>Зарплата смены NPC, ₡/день (§8.2 база 30–70; ночь дороже).</summary>
+    public static float ShiftWage(ResShift s) => s switch
+    {
+        ResShift.Morning => 45f,   // 06–14
+        ResShift.Day => 50f,       // 14–22
+        _ => 60f,                  // Night 22–06
+    };
+
+    // --- Кошельки и траты ---------------------------------------------------
+    public static float WalletSum;         // сумма кошельков всех жителей
+    public static int LunchCount;          // обедов оплачено
+    public static int RentPaidCount;       // домохозяйств оплатили аренду
+    public static int RentDebtors;         // не смогли оплатить (§8.4)
+
+    // --- Городской бюджет (§8.6, фон) ---------------------------------------
+    public static float CityBudget;
+    public static float TransitIncome;     // выручка ОТ (M3)
+    public static float FinesIncome;       // штрафы полиции (M4)
+    public static float TaxesIncome;       // налоги магазинов
+    public static float EmsCost;           // содержание EMS-юнитов
+    public static float TransitCost;       // содержание автопарка
+
+    public static void ResetStats()
+    {
+        WalletSum = 0f; LunchCount = 0; RentPaidCount = 0; RentDebtors = 0;
+        CityBudget = 0f; TransitIncome = 0f; FinesIncome = 0f;
+        TaxesIncome = 0f; EmsCost = 0f; TransitCost = 0f;
+    }
+
+    /// <summary>Зарплата за смену — житель ушёл с работы, кошелёк вырос.</summary>
+    public static float PayWage(ResShift s)
+    {
+        float w = ShiftWage(s);
+        WalletSum += w;
+        return w;
+    }
+
+    /// <summary>Обед в столовой: только в окно 12–14 ч (§8.1 — траты видимы).</summary>
+    public static bool TryLunch(double tod)
+    {
+        if (tod < 12.0 || tod >= 14.0) return false;
+        LunchCount++;
+        WalletSum -= LunchPrice;
+        return true;
+    }
+
+    /// <summary>Аренда раз в игровую неделю (§8.4): 150 ₡/нед с доли жильца
+    /// дома. Хватит — оплата; не хватило — должник (выселение — v2).</summary>
+    public static bool TryRent(ref float wallet, float share)
+    {
+        if (wallet >= share)
+        {
+            wallet -= share;
+            RentPaidCount++;
+            return true;
+        }
+        RentDebtors++;
+        return false;
+    }
+
+    /// <summary>Доля аренды на жителя: 150 ₡ на всех жильцов дома.</summary>
+    public static float RentShare(int householdMembers) =>
+        householdMembers > 0 ? RentPerWeek / householdMembers : RentPerWeek;
+
+    /// <summary>Перенос накопленного другими симуляциями в бюджет города.</summary>
+    public static void RollUpCity(float transitRevenue, float fines)
+    {
+        TransitIncome += transitRevenue;
+        FinesIncome += fines;
+        CityBudget += transitRevenue + fines;
+    }
+
+    /// <summary>Налоги магазинов → бюджет (§8.6, условные).</summary>
+    public static void CollectTax(int shops)
+    {
+        TaxesIncome += shops * ShopTax;
+        CityBudget += shops * ShopTax;
+    }
+
+    /// <summary>Содержание EMS (₡/нед): полиция 60, скорая 70, пожарная 80.</summary>
+    public static float EmsUpkeep(int police, int ambulance, int firetruck) =>
+        police * 60f + ambulance * 70f + firetruck * 80f;
+
+    /// <summary>Списание содержания служб из бюджета.</summary>
+    public static void ChargeUpkeep(int police, int ambulance, int firetruck)
+    {
+        float c = EmsUpkeep(police, ambulance, firetruck);
+        EmsCost += c;
+        CityBudget -= c;
+    }
+
+    /// <summary>Содержание автопарка (₡/нед): 30 ₡ с автобуса, 10 ₡ с такси.</summary>
+    public static float TransitUpkeep(int buses, int taxis) =>
+        buses * 30f + taxis * 10f;
+
+    /// <summary>Списание содержания автопарка.</summary>
+    public static void ChargeTransit(int buses, int taxis)
+    {
+        float c = TransitUpkeep(buses, taxis);
+        TransitCost += c;
+        CityBudget -= c;
+    }
+
+    /// <summary>«Автопарк окупается» — показатель для карты (§8.6).</summary>
+    public static bool TransitProfitable() => TransitIncome >= TransitCost;
+}

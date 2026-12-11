@@ -5307,6 +5307,75 @@ public partial class Main : Node3D
         Check("Ф17.5: детерминизм диспетчера — равная дистанция → меньший Id",
             detA == 3 && detB == 3 ? 1 : 0, 1, 0.1);
 
+        // Ф17.6 (v0.91): EconomySim — кошельки, зарплаты, аренда, бюджет
+        EconomySim.ResetStats();
+        float wMorning = EconomySim.PayWage(ResShift.Morning);
+        float wNight = EconomySim.PayWage(ResShift.Night);
+        Check("Ф17.6: зарплата смены — 45 ₡ (06–14) / 60 ₡ (22–06) в кошелёк",
+            wMorning == 45f && wNight == 60f && EconomySim.WalletSum == 105f
+                ? 1 : 0, 1, 0.1);
+
+        // обед 12 ₡ только в окно 12–14 ч (GDD §8.1: траты видимы)
+        bool lunchNoon = EconomySim.TryLunch(12.5);
+        bool lunchMorning = EconomySim.TryLunch(9.0);
+        bool lunchEvening = EconomySim.TryLunch(15.0);
+        Check("Ф17.6: обед 12 ₡ — только в 12–14 ч, вне окна отказ",
+            lunchNoon && !lunchMorning && !lunchEvening &&
+            EconomySim.LunchCount == 1 && EconomySim.WalletSum == 93f ? 1 : 0, 1, 0.1);
+
+        // аренда 150 ₡/нед с доли дома: хватило — оплата, пусто — должник
+        float walletA = 200f, walletB = 20f;
+        bool rentA = EconomySim.TryRent(ref walletA, EconomySim.RentShare(1));
+        bool rentB = EconomySim.TryRent(ref walletB, EconomySim.RentShare(1));
+        Check("Ф17.6: аренда 150 ₡/нед — оплата с 200 ₡, должник с 20 ₡",
+            rentA && !rentB && walletA == 50f && walletB == 20f &&
+            EconomySim.RentPaidCount == 1 && EconomySim.RentDebtors == 1
+                ? 1 : 0, 1, 0.1);
+
+        // бюджет города: ОТ + штрафы + налоги − содержание служб и автопарка
+        EconomySim.ResetStats();
+        EconomySim.RollUpCity(60f, 80f);        // выручка ОТ + штрафы M4
+        EconomySim.CollectTax(5);               // 5 магазинов × 40 ₡
+        float budgetMid = EconomySim.CityBudget; // 60+80+200 = 340
+        EconomySim.ChargeUpkeep(2, 1, 1);       // 2×60+70+80 = 270
+        EconomySim.ChargeTransit(3, 20);        // 3×30+20×10 = 290
+        Check("Ф17.6: бюджет города — приход 340 ₡, содержание 560 ₡, баланс −220",
+            budgetMid == 340f && EconomySim.EmsCost == 270f &&
+            EconomySim.TransitCost == 290f &&
+            MathF.Abs(EconomySim.CityBudget - (-220f)) < 0.01f ? 1 : 0, 1, 0.1);
+
+        // окупаемость автопарка (GDD §8.6): доход vs содержание
+        EconomySim.ResetStats();
+        EconomySim.RollUpCity(400f, 0f);
+        EconomySim.ChargeTransit(3, 20);     // содержание 290 ₡ < 400 ₡
+        bool profit1 = EconomySim.TransitProfitable();
+        EconomySim.ChargeTransit(10, 20);    // догрузка: 290+500 = 790 ₡ > 400 ₡
+        bool profit2 = EconomySim.TransitProfitable();
+        Check("Ф17.6: автопарк — при содержании 290 ₡ окупается, после догрузки до 790 ₡ нет",
+            profit1 && !profit2 ? 1 : 0, 1, 0.1);
+
+        // детерминизм потока: две одинаковые последовательности операций
+        EconomySim.ResetStats();
+        float detWallet = 100f;
+        for (int i = 0; i < 10; i++)
+        {
+            EconomySim.PayWage(ResShift.Day);
+            EconomySim.TryLunch(13.0);
+            EconomySim.TryRent(ref detWallet, EconomySim.RentShare(2));
+        }
+        float walletSum1 = EconomySim.WalletSum;
+        EconomySim.ResetStats();
+        float detWallet2 = 100f;
+        for (int i = 0; i < 10; i++)
+        {
+            EconomySim.PayWage(ResShift.Day);
+            EconomySim.TryLunch(13.0);
+            EconomySim.TryRent(ref detWallet2, EconomySim.RentShare(2));
+        }
+        Check("Ф17.6: детерминизм экономики — два одинаковых потока сходятся",
+            walletSum1 == EconomySim.WalletSum && detWallet == detWallet2
+                ? 1 : 0, 1, 0.1);
+
         // Багфикс: подземные водоёмы (way 488115624: waterway=river + tunnel=culvert + layer=-1)
         // и все объекты с layer < 0 должны строиться строго ниже уровня земли, без речных судов.
         var ugOsm = new OsmData();
