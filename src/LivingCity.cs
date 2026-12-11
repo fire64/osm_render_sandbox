@@ -1313,6 +1313,7 @@ public static partial class LivingCity
         // позицию камеры даёт Main через хук
         private float _saveTimer;
         private bool _savedOnce;
+        private bool _wantedNewsPosted;   // Ф17.12: новость 6★ однажды за эпизод
         public static Func<(float X, float Z, float Yaw)> SavePosProvider;
 
         /// <summary>Ф17.11: погода города из сейва (визуал и §9.2-эффекты).</summary>
@@ -1687,15 +1688,34 @@ public static partial class LivingCity
         {
             _carPaths = paths;
             if (paths is not { Count: > 0 }) return;
-            SpawnEmsKind(EmsSim.UnitKind.Police, EnvInt("GOR_EMS_POLICE", 2),
+            // Ф17.12 (v0.97, GDD §6.2): розыск 4–6 — состав юнитов по звёздам;
+            // GOR_WANTED_TEST=N задаёт стартовые звёзды для CI-приёмки
+            int wtest = EnvInt("GOR_WANTED_TEST", -1);
+            if (wtest >= 0) EmsSim.WantedLevel = Math.Clamp(wtest, 0, 6);
+            int stars96 = EmsSim.WantedLevel;
+            int pol = Math.Max(EnvInt("GOR_EMS_POLICE", 2), EmsSim.PoliceUnitsFor(stars96));
+            SpawnEmsKind(EmsSim.UnitKind.Police, pol,
                 new Color[] { new(0.12f, 0.22f, 0.65f), new(0.90f, 0.92f, 0.95f) }, night);
             SpawnEmsKind(EmsSim.UnitKind.Ambulance, EnvInt("GOR_EMS_AMBULANCE", 1),
                 new Color[] { new(0.95f, 0.95f, 0.97f) }, night);
             SpawnEmsKind(EmsSim.UnitKind.Firetruck, EnvInt("GOR_EMS_FIRE", 1),
                 new Color[] { new(0.78f, 0.12f, 0.10f) }, night);
-            GD.Print($"[ems] юниты {_emsUnits.Count} (полиция {EnvInt("GOR_EMS_POLICE", 2)}, " +
-                     $"скорая {EnvInt("GOR_EMS_AMBULANCE", 1)}, пожарная " +
-                     $"{EnvInt("GOR_EMS_FIRE", 1)}) — GOR_EMS_METRICS=1: метрики");
+            SpawnEmsKind(EmsSim.UnitKind.Swat, EmsSim.SwatUnitsFor(stars96),
+                new Color[] { new(0.06f, 0.07f, 0.10f), new(0.12f, 0.13f, 0.16f) }, night);
+            int cPol = 0, cAmb = 0, cFire = 0, cSwat = 0;
+            foreach (var u97 in _emsUnits)
+                switch (u97.Kind)
+                {
+                    case EmsSim.UnitKind.Police: cPol++; break;
+                    case EmsSim.UnitKind.Ambulance: cAmb++; break;
+                    case EmsSim.UnitKind.Firetruck: cFire++; break;
+                    case EmsSim.UnitKind.Swat: cSwat++; break;
+                }
+            GD.Print($"[ems] юниты {_emsUnits.Count} (полиция {cPol}, " +
+                     $"скорая {cAmb}, пожарная {cFire}, спецназ {cSwat}) — " +
+                     $"розыск {stars96}★: блок-постов {EmsSim.BlockPostsFor(stars96)}, " +
+                     $"деэскалация через {EmsSim.DesescalateSeconds(Math.Max(stars96, 1)):F0} с " +
+                     "— GOR_EMS_METRICS=1: метрики");
         }
 
         private void SpawnEmsKind(EmsSim.UnitKind kind, int count,
@@ -1714,6 +1734,7 @@ public static partial class LivingCity
                 var color = kind switch
                 {
                     EmsSim.UnitKind.Police => new Color(0.15f, 0.35f, 1.0f),
+                    EmsSim.UnitKind.Swat => new Color(0.25f, 0.28f, 0.38f),
                     EmsSim.UnitKind.Ambulance => new Color(1.0f, 0.15f, 0.15f),
                     _ => new Color(1.0f, 0.45f, 0.05f),
                 };
@@ -1741,6 +1762,19 @@ public static partial class LivingCity
         /// авто-112, статусы юнитов (EmsSim — чистая логика), мигалки.</summary>
         private void StepEms(float dt)
         {
+            // Ф17.12 (v0.97): деэскалация §6.2 (в v1 видимости игрока нет —
+            // глобальный розыск NPC тает по таймеру 30 с × 2^(n−1));
+            // сон дома (сброс до 0) — v2, игрока нет
+            EmsSim.StepWanted(dt, visible: false);
+            // новостная лента §6.2: 6★ — «максимум города + полный блок»
+            if (EmsSim.WantedLevel >= 6 && !_wantedNewsPosted)
+            {
+                _wantedNewsPosted = true;
+                TickerPush($"Новость: максимальный розыск — город блокирован " +
+                           $"(блок-постов {EmsSim.BlockPostsFor(6)})");
+            }
+            else if (EmsSim.WantedLevel < 6)
+                _wantedNewsPosted = false;
             if (_emsUnits.Count == 0 || _carPaths is not { Count: > 0 }) return;
 
             // таймер событий — в игровых минутах (1 живая с = 1 игровая мин, GDD §11.3)
@@ -1844,7 +1878,8 @@ public static partial class LivingCity
                 foreach (var u in _emsUnits)
                     switch (u.Kind)
                     {
-                        case EmsSim.UnitKind.Police: police++; break;
+                        case EmsSim.UnitKind.Police:
+                        case EmsSim.UnitKind.Swat: police++; break;
                         case EmsSim.UnitKind.Ambulance: amb++; break;
                         case EmsSim.UnitKind.Firetruck: fire++; break;
                     }

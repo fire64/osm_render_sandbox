@@ -14,7 +14,7 @@ namespace GodotOsmRender;
 /// </summary>
 public static class EmsSim
 {
-    public enum UnitKind { Police = 0, Ambulance = 1, Firetruck = 2 }
+    public enum UnitKind { Police = 0, Ambulance = 1, Firetruck = 2, Swat = 3 }
     public enum UnitState { Idle, Dispatched, OnScene, Returning }
     public enum IncKind { Fire = 0, Fight = 1, Medical = 2, Crash = 3, Hoax = 4 }
 
@@ -45,8 +45,11 @@ public static class EmsSim
     public static float TravelSum; public static int TravelN; // ср. время в пути
     public static int PursuitsTotal, ArrestsTotal, FineMoney;  // розыск/задержания
     public static int WantedRegistry;                          // зайцы: звезда 1
+    // Ф17.12 (v0.97, GDD §6.2): розыск 4–6 — конфискации, пропущенные часы
+    public static int ConfiscationsTotal;
+    public static float HoursSkipped;
 
-    /// <summary>Текущий розыск 0–3 (в v1 — глобальный, у игрока будет личный).</summary>
+    /// <summary>Текущий розыск 0–6 (в v1 — глобальный, у игрока будет личный).</summary>
     public static int WantedLevel;
 
     public static void ResetStats()
@@ -54,11 +57,56 @@ public static class EmsSim
         EventsTotal = 0; DispatchedTotal = 0; ResolvedTotal = 0; HoaxFines = 0;
         TravelSum = 0f; TravelN = 0;
         PursuitsTotal = 0; ArrestsTotal = 0; FineMoney = 0;
+        ConfiscationsTotal = 0; HoursSkipped = 0f;
         WantedRegistry = 0; WantedLevel = 0;
+        _hideTimer = 0f;
     }
 
     public static void AddWanted(int stars) =>
-        WantedLevel = Math.Clamp(WantedLevel + stars, 0, 3);
+        WantedLevel = Math.Clamp(WantedLevel + stars, 0, 6);
+
+    // --- Ф17.12 (v0.97): лестница ответа §6.2, звёзды 4–6 -----------------
+
+    /// <summary>Деэскалация: «скрылся из видимости N=30 с (×2 за каждые
+    /// +1 звезду)» — 1★ 30 с … 6★ 960 с (GDD §6.2).</summary>
+    public static float DesescalateSeconds(int stars) => 30f * MathF.Pow(2f, Math.Clamp(stars, 1, 6) - 1);
+
+    /// <summary>Патрулей по звёздам (0–3 обычные, 4 «много юнитов»,
+    /// 5–6 «максимум города» — GDD §6.2).</summary>
+    public static int PoliceUnitsFor(int stars) => stars switch
+    {
+        >= 6 => 12, >= 5 => 8, >= 4 => 6, _ => 2,
+    };
+
+    /// <summary>Спецподразделение — тяжёлый юнит с 5★ («активное
+    /// сопротивление» — GDD §6.2).</summary>
+    public static int SwatUnitsFor(int stars) => stars switch
+    {
+        >= 6 => 4, >= 5 => 2, _ => 0,
+    };
+
+    /// <summary>Блок-посты: 4★ 2, 5★ 4, 6★ «полный блок» 6 (GDD §6.2).</summary>
+    public static int BlockPostsFor(int stars) => stars switch
+    {
+        >= 6 => 6, >= 5 => 4, >= 4 => 2, _ => 0,
+    };
+
+    private static float _hideTimer;
+
+    /// <summary>Шаг деэскалации (GDD §6.2): пока нарушитель вне видимости
+    /// копится таймер; по достижении DesescalateSeconds — звезда вниз.
+    /// Видимость сбрасывает таймер. Сон дома (сброс до 0) — v2, игрока нет.</summary>
+    public static void StepWanted(float dt, bool visible)
+    {
+        if (WantedLevel <= 0) { _hideTimer = 0f; return; }
+        if (visible) { _hideTimer = 0f; return; }
+        _hideTimer += dt;
+        if (_hideTimer >= DesescalateSeconds(WantedLevel))
+        {
+            WantedLevel--;
+            _hideTimer = 0f;
+        }
+    }
 
     /// <summary>Заяц ОТ (TransitSim.FareEvaders) — полиция регистрирует звезду 1,
     /// штраф 40 ₡ при задержании (GDD §6.6: «заяц» — мелкий криминал).</summary>
@@ -71,18 +119,28 @@ public static class EmsSim
     /// <summary>Ложный вызов 112 без причины — штраф 20 ₡ (GDD §6.6).</summary>
     public static void HoaxCall() => HoaxFines++;
 
-    /// <summary>Задержание после погони: шанс от звёзд (1→50%, 2→70%, 3→90%).
-    /// При задержании — штраф 40 ₡ × звёзды, розыск сброшен.</summary>
+    /// <summary>Задержание после погони: шанс от звёзд (1→50%, 2→70%,
+    /// 3–6→90/95%). При задержании — штраф 40 ₡ × звёзды (1–3) или
+    /// 150 ₡ × звёзды (4–6, тяжёлый криминал — оценка, GDD цифру не задаёт);
+    /// при 4–6 — конфискация угнанного и пропуск 2 игровых часов
+    /// на участке (GDD §6.2 «задержание»), розыск сброшен.</summary>
     public static bool TryArrest(uint rng)
     {
         PursuitsTotal++;
-        int p = WantedLevel switch { 1 => 50, 2 => 70, _ => 90 };
+        int p = WantedLevel switch { 1 => 50, 2 => 70, >= 4 => 95, _ => 90 };
         bool ok = (int)((rng >> 16) % 100u) < p;
         if (ok)
         {
             ArrestsTotal++;
-            FineMoney += 40 * Math.Max(WantedLevel, 1);
+            int stars = Math.Max(WantedLevel, 1);
+            FineMoney += stars <= 3 ? 40 * stars : 150 * stars;
+            if (WantedLevel >= 4)
+            {
+                ConfiscationsTotal++;
+                HoursSkipped += 2f;
+            }
             WantedLevel = 0;
+            _hideTimer = 0f;
         }
         return ok;
     }

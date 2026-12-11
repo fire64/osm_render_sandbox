@@ -5590,6 +5590,50 @@ public partial class Main : Node3D
             !SaveGame.TryParse("{\"version\":1,\"hours\":12.0}", out _) &&
             !SaveGame.Read("/tmp/gor_net_takogo_seiva_9a1.json", out _) ? 1 : 0, 1, 0.1);
 
+        // Ф17.12 (v0.97, GDD §6.2): розыск 4–6
+        Check("Ф17.12: лестница §6.2 — патрули 2/6/8/12 по 3/4/5/6★, спецназ 0/2/4 по 4/5/6★, блок-посты 0/2/4/6",
+            EmsSim.PoliceUnitsFor(3) == 2 && EmsSim.PoliceUnitsFor(4) == 6 &&
+            EmsSim.PoliceUnitsFor(5) == 8 && EmsSim.PoliceUnitsFor(6) == 12 &&
+            EmsSim.SwatUnitsFor(4) == 0 && EmsSim.SwatUnitsFor(5) == 2 &&
+            EmsSim.SwatUnitsFor(6) == 4 &&
+            EmsSim.BlockPostsFor(3) == 0 && EmsSim.BlockPostsFor(4) == 2 &&
+            EmsSim.BlockPostsFor(5) == 4 && EmsSim.BlockPostsFor(6) == 6 ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.12: деэскалация §6.2 — 30 с × 2^(n−1): 1★ 30, 3★ 120, 6★ 960",
+            EmsSim.DesescalateSeconds(1) == 30f && EmsSim.DesescalateSeconds(3) == 120f &&
+            EmsSim.DesescalateSeconds(6) == 960f ? 1 : 0, 1, 0.1);
+
+        EmsSim.ResetStats();
+        EmsSim.AddWanted(2);                       // звезда 2
+        EmsSim.StepWanted(59f, visible: false);    // почти 60 с — ещё 2★
+        bool wq59 = EmsSim.WantedLevel == 2;
+        EmsSim.StepWanted(2f, visible: false);     // 61 с — звезда 1
+        bool wq61 = EmsSim.WantedLevel == 1;
+        EmsSim.StepWanted(30f, visible: false);    // 1★ тает через 30 с
+        bool wq0 = EmsSim.WantedLevel == 0;
+        EmsSim.AddWanted(2);                       // снова 2★
+        EmsSim.StepWanted(10f, visible: true);     // видимость сбрасывает таймер
+        bool wqVis = EmsSim.WantedLevel == 2;
+        Check("Ф17.12: StepWanted — 2★ тает на 61-й с, 1★ на +30, видимость сбрасывает",
+            wq59 && wq61 && wq0 && wqVis ? 1 : 0, 1, 0.1);
+
+        EmsSim.ResetStats();
+        EmsSim.AddWanted(2);
+        EmsSim.AddWanted(10);                      // кламп 2+10 → 6 (было 0–3)
+        bool wc6 = EmsSim.WantedLevel == 6;
+        EmsSim.AddWanted(-20);                     // кламп вниз → 0
+        bool wc0 = EmsSim.WantedLevel == 0;
+        Check("Ф17.12: кламп розыска 0–6 (было 0–3)", wc6 && wc0 ? 1 : 0, 1, 0.1);
+
+        EmsSim.ResetStats();
+        EmsSim.AddWanted(6);
+        EmsSim.TryArrest(0u);                      // шанс 95% — успех
+        Check("Ф17.12: задержание 6★ — штраф 900 ₡ (150×6), конфискация 1, пропуск 2 ч",
+            EmsSim.ArrestsTotal == 1 && EmsSim.FineMoney == 900 &&
+            EmsSim.ConfiscationsTotal == 1 && EmsSim.HoursSkipped == 2f &&
+            EmsSim.WantedLevel == 0 ? 1 : 0, 1, 0.1);
+        EmsSim.ResetStats();
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
