@@ -1309,6 +1309,54 @@ public static partial class LivingCity
         private WeatherSim.WKind _tickerWeatherPrev = WeatherSim.WKind.Clear;
         private Label _tickerLabel;
         private CanvasLayer _tickerLayer;
+        // Ф17.11 (v0.96): сейв ведёт Step (Main._Process голодает на сборке);
+        // позицию камеры даёт Main через хук
+        private float _saveTimer;
+        private bool _savedOnce;
+        public static Func<(float X, float Z, float Yaw)> SavePosProvider;
+
+        /// <summary>Ф17.11: погода города из сейва (визуал и §9.2-эффекты).</summary>
+        public void ApplyLoadedWeather(WeatherSim.WKind w)
+        {
+            _weatherCur = w;
+            _tickerWeatherPrev = w;
+        }
+
+        /// <summary>Ф17.11 (v0.96, M6): GOR_SAVE=1 — запись сейва через
+        /// GOR_SAVE_AT_SEC сек (по умолчанию 45) из Step города.</summary>
+        private void StepSave(float dt)
+        {
+            if (_savedOnce ||
+                System.Environment.GetEnvironmentVariable("GOR_SAVE") != "1") return;
+            _saveTimer += dt;
+            float at96 = 45f;
+            if (float.TryParse(System.Environment.GetEnvironmentVariable("GOR_SAVE_AT_SEC"),
+                System.Globalization.NumberStyles.Any,
+                System.Globalization.CultureInfo.InvariantCulture, out float a96) && a96 > 1f)
+                at96 = a96;
+            if (_saveTimer < at96) return;
+            _savedOnce = true;
+            string w96 = _weatherCur switch
+            {
+                WeatherSim.WKind.Overcast => "overcast",
+                WeatherSim.WKind.Rain => "rain",
+                WeatherSim.WKind.Fog => "fog",
+                _ => "clear",
+            };
+            var (px96, pz96, yaw96) = SavePosProvider?.Invoke() ?? (0f, 0f, 0f);
+            var sd96 = new SaveDataV1(SaveGame.Version, _hoursAbs % 24.0, w96,
+                EmsSim.WantedLevel, EconomySim.PlayerWallet, EconomySim.PlayerBank,
+                px96, pz96, yaw96, TickerDump());
+            string sp96 = SaveGame.ResolvePath();
+            if (SaveGame.Write(sp96, sd96, out string err96))
+                GD.Print($"[save-metrics] записано: " +
+                         $"{System.IO.Path.GetFullPath(sp96)}: часы {_hoursAbs % 24.0:F2}, " +
+                         $"погода {w96}, розыск {EmsSim.WantedLevel}, кошелёк " +
+                         $"{EconomySim.PlayerWallet:0} ₡, банк {EconomySim.PlayerBank:0} ₡, " +
+                         $"тикер {sd96.Ticker.Length}");
+            else
+                GD.Print($"[save-metrics] ошибка записи {sp96}: {err96}");
+        }
         private float _tickerMetricTimer;
 
         /// <summary>Добавить событие в ленту города (FIFO, ≤6 записей).</summary>
@@ -2071,6 +2119,22 @@ public static partial class LivingCity
             TickerPush(text);
         }
 
+        /// <summary>Ф17.11 (v0.96): выгрузка ленты города для сейва.</summary>
+        public string[] TickerDump()
+        {
+            var out95 = new string[_ticker.Count];
+            for (int i = 0; i < _ticker.Count; i++) out95[i] = _ticker[i].Text;
+            return out95;
+        }
+
+        /// <summary>Ф17.11 (v0.96): восстановление ленты из сейва.</summary>
+        public void RestoreTicker(string[] items)
+        {
+            _ticker.Clear();
+            foreach (var t in items)
+                if (!string.IsNullOrEmpty(t)) _ticker.Add((t, _hoursAbs));
+        }
+
         /// <summary>Ф17.9 (v0.94): лента города (M6) — смена окна спроса §9.1
         /// и фронта погоды; HUD-лейбл последних 3 событий (создаётся в
         /// UpdateInteractHud); GOR_TICKER_METRICS=1 — печать раз в 10 с.</summary>
@@ -2323,6 +2387,7 @@ public static partial class LivingCity
 
         public void Step(float dt)
         {
+            StepSave(dt);   // Ф17.11 (v0.96): сейв из живого Step города
             _time += dt;
 
             // Ф17.2: TrafficSim v1 — шаг машин по графу (с масштабом времени)

@@ -117,6 +117,11 @@ public partial class Main : Node3D
     private LineEdit _searchInput;
     private ItemList _searchList;
     private List<FlightSearch.SearchEntry> _searchHits = new();   // для адаптивной дистанции теней
+    // Ф17.11 (v0.96, M6): сейв — GOR_LOAD/GOR_SAVE
+    private SaveDataV1 _loadedSave;
+    private bool _loadPosApplied;
+    private float _saveTimer;
+    private bool _savedOnce;
     // Ф17.10 (v0.95): при заданном GOR_DAYTIME фаза огней города берётся из
     // DynamicSky.Evaluate (§9.1: витрины/фонари горят 19–23, окна 19:30–05:30),
     // иначе — от пресета GOR_TIME (dusk|night), как раньше.
@@ -521,6 +526,13 @@ public partial class Main : Node3D
             AddOsmNode(osmMeshes.Landuse, "osm_landuse", false, initParent);
             AddPoiLayers(osmMeshes.Poi, initParent);
             _livingCity = LivingCity.Mount(osmMeshes, initParent, Night, _daytimeHour);
+            if (_loadedSave != null)
+            {
+                if (_loadedSave.Ticker.Length > 0)
+                    _livingCity.RestoreTicker(_loadedSave.Ticker);   // Ф17.11
+                if (Enum.TryParse<WeatherSim.WKind>(_loadedSave.Weather, true, out var wk95))
+                    _livingCity.ApplyLoadedWeather(wk95);   // Ф17.11: дождь в городе тоже
+            }
             // Ф17.1 (v0.86): игрок-житель поверх города (тело/ТС/камера 3-го лица)
             if (_player)
                 _agent = PlayerAgentNode.Mount(osmMeshes, initParent,
@@ -1155,6 +1167,29 @@ public partial class Main : Node3D
 
     private void BuildStaticScene()
     {
+        // Ф17.11 (v0.96): GOR_LOAD=1|путь — восстановление ДО неба/города:
+        // время/погода питают Evaluate, статусы EconomySim/EmsSim — до маунта
+        string loadS = System.Environment.GetEnvironmentVariable("GOR_LOAD");
+        if (loadS is { Length: > 0 } && loadS != "0")
+        {
+            string lp = loadS == "1" ? SaveGame.ResolvePath() : loadS;
+            if (SaveGame.Read(lp, out var ld))
+            {
+                _loadedSave = ld;
+                _daytimeHour = (float)ld.Hours;
+                _nightOverride = true;
+                _curWeather = GfxEnvironment.ParseWeatherPreset(ld.Weather);
+                _targetWeather = _curWeather;
+                EconomySim.PlayerWallet = ld.Wallet;
+                EconomySim.PlayerBank = ld.Bank;
+                EmsSim.WantedLevel = ld.Wanted;
+                GD.Print($"[save-metrics] загружено: {lp}: часы {ld.Hours:F2}, " +
+                         $"погода {ld.Weather}, розыск {ld.Wanted}, кошелёк " +
+                         $"{ld.Wallet:0} ₡, банк {ld.Bank:0} ₡, тикер {ld.Ticker.Length}");
+            }
+            else
+                GD.Print($"[save-metrics] GOR_LOAD: файл не читается: {lp}");
+        }
         // v0.20: небо/солнце/постобработка вынесены в GfxEnvironment
         // (GOR_GFX=quality|fast, GOR_TIME, GOR_FOG, GOR_SKY, GOR_BLOOM...).
         var (env, sun) = GfxEnvironment.BuildPreset(GfxEnvironment.ActivePreset, _tonemap, _shadows);
@@ -1192,6 +1227,18 @@ public partial class Main : Node3D
         // приподнятая на 0.12 м, больше не проваливается под полотно.
         _camera = new FreeFlyCamera { FlyEnabled = _fly, Fov = 70f, Near = 0.5f, Far = 30000f, Current = true };
         AddChild(_camera);
+        // Ф17.11 (v0.96): позиция камеры из сейва — SampleWorldGround без _gridRef
+        if (_loadedSave != null)
+        {
+            _camera.Position = new Vector3(_loadedSave.Px,
+                SampleWorldGround(_loadedSave.Px, _loadedSave.Pz) + 18f, _loadedSave.Pz);
+            _camera.RotationDegrees = new Vector3(-8f, (float)_loadedSave.Yaw, 0f);
+        }
+        // запись сейва ведёт LivingCityNode.Step (Main._Process голодает на
+        // синхронной сборке сцены — надёжного таймера тут нет); провайдер
+        // позиции — всегда, чтобы сейв хранил реальную камеру
+        LivingCity.LivingCityNode.SavePosProvider = () =>
+            (_camera.Position.X, _camera.Position.Z, _camera.RotationDegrees.Y);
         if (GfxEnvironment.ActiveWeather == GfxEnvironment.WeatherPreset.Rain)
         {
             _rainNode = GfxEnvironment.CreateRainEmitter();
@@ -1893,6 +1940,7 @@ public partial class Main : Node3D
             _compassLabel.Text = FlightSearch.FormatCompass(-_camera.GlobalTransform.Basis.Z);
         float dt = (float)delta;
         _skyTimeSec += dt;
+
         bool skyDirty = false;
         if (_daytimeAuto)
         {
@@ -5526,6 +5574,21 @@ public partial class Main : Node3D
             !DynamicSky.Evaluate(12.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).IsNightLights &&
             DynamicSky.Evaluate(22.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).WindowFactor == 1f &&
             DynamicSky.Evaluate(12.0f, GfxEnvironment.WeatherPreset.Clear, GfxEnvironment.WeatherPreset.Clear, 0f).WindowFactor == 0f ? 1 : 0, 1, 0.1);
+
+        // Ф17.11 (v0.96, M6): сейвы — JSON v1
+        var sdOk = new SaveDataV1(SaveGame.Version, 12.5, "rain", 2, 57f, 150f,
+            912f, 368f, -39f, new[] { "07:00 · Пик: трафик +40 %", "08:10 · Покупка: кофе 3 ₡" });
+        Check("Ф17.11: сейв JSON v1 — roundtrip сохраняет все поля (время/погода/розыск/₡/тикер)",
+            SaveGame.TryParse(SaveGame.ToJson(sdOk), out var rt) &&
+            rt.Hours == 12.5 && rt.Weather == "rain" && rt.Wanted == 2 &&
+            rt.Wallet == 57f && rt.Bank == 150f && rt.Px == 912f && rt.Yaw == -39f &&
+            rt.Ticker.Length == 2 && rt.Ticker[1].Contains("кофе") ? 1 : 0, 1, 0.1);
+
+        Check("Ф17.11: сейв — мусор/чужая версия/пропуск поля не читаются",
+            !SaveGame.TryParse("не-json{", out _) &&
+            SaveGame.TryParse(SaveGame.ToJson(sdOk).Replace("\"version\":1", "\"version\":9"), out _) == false &&
+            !SaveGame.TryParse("{\"version\":1,\"hours\":12.0}", out _) &&
+            !SaveGame.Read("/tmp/gor_net_takogo_seiva_9a1.json", out _) ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
