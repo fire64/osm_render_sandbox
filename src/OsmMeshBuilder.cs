@@ -2655,14 +2655,19 @@ void fragment() {
                         string hwH = n.Tags.GetValueOrDefault("highway");
                         string rwH = n.Tags.GetValueOrDefault("railway");
                         string amH = n.Tags.GetValueOrDefault("amenity");
-                        if (hwH == "bus_stop" || rwH == "tram_stop" || amH == "bench")
+                        if (hwH == "bus_stop" || rwH == "tram_stop" ||
+                            amH == "bench" || amH == "school")
                         {
                             Vector2 fd = toRoad.LengthSquared() > 1e-4f ? toRoad.Normalized() : lineDir;
                             float hy = grid.SampleClamped((float)nx, (float)nz) + 0.04f;
                             res.PedHangouts.Add(new LivingCity.PedHangout(
                                 new Vector3((float)nx, hy, (float)nz),
                                 new Vector3(fd.X, 0f, fd.Y),
-                                amH == "bench" ? LivingCity.PedHangoutKind.Bench : LivingCity.PedHangoutKind.BusStop));
+                                amH == "bench"
+                                    ? LivingCity.PedHangoutKind.Bench
+                                    : amH == "school"
+                                        ? LivingCity.PedHangoutKind.School
+                                        : LivingCity.PedHangoutKind.BusStop));
                         }
                     }
                     int sP = barAcc.VertCount;

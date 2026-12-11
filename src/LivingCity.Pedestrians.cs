@@ -9,6 +9,7 @@ public static partial class LivingCity
     {
         BusStop = 0,
         Bench = 1,
+        School = 2,   // Ф17.15: amenity=school — аттрактор школьных маршрутов
     }
 
     public readonly struct PedestrianSegment

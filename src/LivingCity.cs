@@ -786,19 +786,38 @@ public static partial class LivingCity
     }
 
     /// <summary>Взвешенный выбор поворота (LCG, детерминирован).</summary>
-    private static RoadGraph.Turn PickTurn(CarSimState st, RoadGraph.LaneLink link)
+    // Ф17.15: счётчик объездов заторов (CI-метрика [traffic-metrics])
+    public static int DetoursTotal;
+
+    /// <summary>Выбор поворота по весам (детерминированный LCG). Ф17.15:
+    /// объезд затора — джем-линки выкидываются из жребия, если есть чистая
+    /// альтернатива; все джемные — едем как ехали (детерминизм сохранён).</summary>
+    public static RoadGraph.Turn PickTurn(CarSimState st, RoadGraph.LaneLink link)
     {
-        float total = 0f;
+        float totalAll = 0f, totalClean = 0f;
+        int jammed = 0;
         foreach (var t in link.Turns)
-            if (!t.Forbidden) total += t.Weight;
+        {
+            if (t.Forbidden) continue;
+            totalAll += t.Weight;
+            if (TrafficJamSim.SlowFactorForLink(t.Target) < 1f) jammed++;
+            else totalClean += t.Weight;
+        }
+        bool detour = jammed > 0 && totalClean > 0f;
+        float total = detour ? totalClean : totalAll;
         if (total <= 0f) return null;
         st.Rng = st.Rng * 1664525u + 1013904223u;
         float r = (st.Rng >> 8) / 16777216f * total;
         foreach (var t in link.Turns)
         {
             if (t.Forbidden) continue;
+            if (detour && TrafficJamSim.SlowFactorForLink(t.Target) < 1f) continue;
             r -= t.Weight;
-            if (r <= 0f) return t;
+            if (r <= 0f)
+            {
+                if (detour) DetoursTotal++;
+                return t;
+            }
         }
         return null;
     }
@@ -859,7 +878,10 @@ public static partial class LivingCity
         }
 
         // 2) Желаемая скорость: класс дороги × характер, лидер на линке
-        st.Desired = st.Link.MaxSpeed * st.Driver;
+        // Ф17.15: затор линка (GOR_JAM_TEST/ДТП) — ×0.5, сим-машины
+        // честно вязнут, объезды PickTurn на перекрёстке
+        st.Desired = st.Link.MaxSpeed * st.Driver
+            * TrafficJamSim.SlowFactorForLink(st.Link);
         float bestGap = float.MaxValue, bestSpeed = 0f, leaderDist = float.MaxValue;
         foreach (var o in all)
         {
@@ -1017,6 +1039,7 @@ public static partial class LivingCity
     {
         private readonly List<(MultiMesh Mm, List<VehicleState> States)> _groups = new();
         private Dictionary<TrafficPath, int> _pathIdx;   // Ф17.14: заторы по сегментам
+        private int _studentsCount;                      // Ф17.15: школьники
         private bool _jamTestPending;                    // Ф17.14: GOR_JAM_TEST
         private readonly List<Node3D> _wheels = new();
         private readonly List<(Node3D Pivot, float Phase)> _cranes = new();
@@ -1381,17 +1404,25 @@ public static partial class LivingCity
             if (PedNet.Nodes.Count == 0) return;
 
             var busStops = new List<Vector3>();
+            var schoolPois = new List<Vector3>();   // Ф17.15: школы для маршрутов
             if (res.PedHangouts != null)
                 foreach (var ho in res.PedHangouts)
                     if (ho.Kind == PedHangoutKind.BusStop)
                         busStops.Add(ho.Pos);
+            if (res.PedHangouts != null)
+                foreach (var ho in res.PedHangouts)
+                    if (ho.Kind == PedHangoutKind.School)
+                        schoolPois.Add(ho.Pos);
 
             uint seed = 20261209u;
             int repres = EnvInt("GOR_CITY_REPR", 12);
             _hoursAbs = CityHours;
             _residents = HouseholdGen.Generate(res.ResidentialSites, PedNet,
-                busStops, seed, budget, _hoursAbs, (float)(_hoursAbs % 24.0),
+                busStops, schoolPois, seed, budget, _hoursAbs,
+                (float)(_hoursAbs % 24.0),
                 repres, out _households, out _apartments, out _populationEstimate);
+            foreach (var r15 in _residents)
+                if (r15.IsStudent) _studentsCount++;
             // Ф17.4: масштаб скорости жителей (GOR_CITY_PED_SPEED, деф. 1) —
             // для CI-прогонов с cap-delta Godot (llvmpipe) аналог GOR_TRAFFIC_SCALE
             float pedSpeedScale = (float)EnvD2("GOR_CITY_PED_SPEED", 1.0);
@@ -1774,6 +1805,31 @@ public static partial class LivingCity
 
         /// <summary>Шаг EMS: генерация событий от часов города, диспетчер
         /// авто-112, статусы юнитов (EmsSim — чистая логика), мигалки.</summary>
+        private int CountInPhase(ResPhase ph)
+        {
+            int n = 0;
+            if (_residents != null)
+                foreach (var r in _residents)
+                    if (r.Phase == ph) n++;
+            return n;
+        }
+
+        /// <summary>Ф17.15: ближайший линк графа манёвров к точке (для
+        /// объездов заторов — PickTurn выкидывает джем-линки из жребия).</summary>
+        private RoadGraph.LaneLink NearestLink(Vector3 pos)
+        {
+            if (Graph?.Links is not { Count: > 0 }) return null;
+            RoadGraph.LaneLink best = null;
+            float bd = float.MaxValue;
+            foreach (var l in Graph.Links)
+            {
+                var mid = RoadGraph.SampleLane(l, l.Total * 0.5f, out _);
+                float d = mid.DistanceSquaredTo(pos);
+                if (d < bd) { bd = d; best = l; }
+            }
+            return best;
+        }
+
         private void StepEms(float dt)
         {
             // Ф17.14: диссипация заторов (20 игровых минут, §13.2);
@@ -1781,7 +1837,49 @@ public static partial class LivingCity
             if (_jamTestPending)
             {
                 _jamTestPending = false;
-                TrafficJamSim.Report(0, _hoursAbs);
+                // Ф17.15: детерминированный джем для CI — самый загруженный
+                // линк сим-трафика, джем на его самый тяжёлый выход (объезд
+                // виден: машины на линке при узле выкидывают джем-выход)
+                RoadGraph.LaneLink jamLink = null;
+                if (_simCars is { Count: > 0 })
+                {
+                    // узел, к которому подходит больше всего машин
+                    var jn = new Dictionary<RoadGraph.Junction, int>();
+                    foreach (var c in _simCars)
+                        if (c.Link?.To != null && c.Link.Turns.Count > 0)
+                            jn[c.Link.To] = jn.GetValueOrDefault(c.Link.To) + 1;
+                    RoadGraph.Junction busyJ = null;
+                    int bj = -1;
+                    foreach (var kv in jn)
+                        if (kv.Value > bj) { bj = kv.Value; busyJ = kv.Key; }
+                    // самый «популярный» выход: какой исходящий линк чаще
+                    // встречается в поворотах подходящих линков (объезд виден)
+                    if (busyJ != null)
+                    {
+                        var outC = new Dictionary<RoadGraph.LaneLink, int>();
+                        foreach (var c in _simCars)
+                            if (c.Link?.To == busyJ)
+                                foreach (var t in c.Link.Turns)
+                                    if (!t.Forbidden && t.Target != null &&
+                                        t.Target.From == busyJ)
+                                        outC[t.Target] =
+                                            outC.GetValueOrDefault(t.Target) + 1;
+                        int bo = -1;
+                        foreach (var kv in outC)
+                            if (kv.Value > bo) { bo = kv.Value; jamLink = kv.Key; }
+                        GD.Print($"[jam-test] узел id {busyJ.Id} " +
+                                 $"(подходят {bj}), джем-линк — выход, его " +
+                                 $"берут {bo} подходов; объездов увидим " +
+                                 "в [traffic-metrics]");
+                    }
+                }
+                if (jamLink == null)
+                {
+                    var p0 = _carPaths[0];
+                    jamLink = NearestLink(SamplePath(p0, p0.TotalLen * 0.5f,
+                        false, out _));
+                }
+                TrafficJamSim.Report(0, _hoursAbs, jamLink);
             }
             TrafficJamSim.Step(_hoursAbs);
             // Ф17.13 (v0.98): дождь замедляет юниты и поднимает цены кафе
@@ -1825,8 +1923,8 @@ public static partial class LivingCity
                 var pos = SamplePath(path, path.TotalLen * 0.5f, false, out _);
                 var inc = EmsSim.Report(kind, pos, _hoursAbs % 24.0, _emsIncidentId++);
                 _emsIncidents.Add(inc);
-                if (kind == EmsSim.IncKind.Crash)   // §6.6: ДТП → затор сегмента
-                    TrafficJamSim.Report(jamPath98, _hoursAbs);
+                if (kind == EmsSim.IncKind.Crash)   // §6.6: ДТП → затор
+                    TrafficJamSim.Report(jamPath98, _hoursAbs, NearestLink(pos));
                 EmsSim.DispatchAll(inc, _emsUnits,
                     u =>
                     {
@@ -1881,7 +1979,10 @@ public static partial class LivingCity
                      $"{EmsSim.FineMoney + EmsSim.HoaxFines * 20} ₡, " +
                      $"заторов {TrafficJamSim.ActiveCount}/{TrafficJamSim.JamsTotal} " +
                      $"(диссипация 20 мин), школа ×{PedSim.SchoolFactor(_hoursAbs % 24.0, PedSim.WeekdayFromHours(_hoursAbs)):F1}, " +
-                     $"дворы ×{PedSim.YardFactor(_hoursAbs % 24.0, PedSim.WeekdayFromHours(_hoursAbs)):F1}");
+                     $"дворы ×{PedSim.YardFactor(_hoursAbs % 24.0, PedSim.WeekdayFromHours(_hoursAbs)):F1}" +
+                     $", школьников {_studentsCount}/{(_residents?.Count ?? 0)} " +
+                     $"(в школе сейчас {CountInPhase(ResPhase.AtSchool)}, " +
+                     $"приходов {PedSim.ArrivedSchool})");
         }
 
         // --- Ф17.6 (v0.91): экономика города -----------------------------------
@@ -2587,7 +2688,8 @@ public static partial class LivingCity
                             "GOR_TRAFFIC_METRICS") == "1")
                         GD.Print($"[traffic-metrics] t_sim={_simTime:F0} с: " +
                                  $"машин {_simCars.Count}, блокировок >25 с: {stuck}, " +
-                                 $"худшее ожидание {worst:F1} с");
+                                 $"худшее ожидание {worst:F1} с, объездов заторов " +
+                                 $"{DetoursTotal}");
                 }
             }
 

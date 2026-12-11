@@ -22,6 +22,7 @@ public static class TrafficJamSim
     {
         public int Id;
         public int PathId;
+        public object LinkRef;        // линк графа манёвров (Ф17.15) или null
         public double StartHoursAbs;
         public bool Active = true;
     }
@@ -35,10 +36,12 @@ public static class TrafficJamSim
         Jams.Clear(); JamsTotal = 0; _nextId = 0;
     }
 
-    /// <summary>ДТП на пути — регистрация затора.</summary>
-    public static Jam Report(int pathId, double hoursAbs)
+    /// <summary>ДТП на пути — регистрация затора. LinkRef — линк графа
+    /// манёвров (Ф17.15: объезды), null — только сегмент меш-трафика.</summary>
+    public static Jam Report(int pathId, double hoursAbs, object linkRef = null)
     {
-        var j = new Jam { Id = _nextId++, PathId = pathId, StartHoursAbs = hoursAbs };
+        var j = new Jam { Id = _nextId++, PathId = pathId,
+            LinkRef = linkRef, StartHoursAbs = hoursAbs };
         Jams.Add(j);
         JamsTotal++;
         return j;
@@ -64,6 +67,18 @@ public static class TrafficJamSim
             if (j.Active && j.PathId == pathId) return SlowFactorOnJam;
         return 1f;
     }
+
+    /// <summary>Ф17.15: линк графа манёвров в заторе? ×0.5 / 1.
+    /// Сравнение по ссылке (LaneLink без Id, чистый C# — без Godot).</summary>
+    public static float SlowFactorForLink(object link)
+    {
+        if (link == null) return 1f;
+        foreach (var j in Jams)
+            if (j.Active && ReferenceEquals(j.LinkRef, link)) return SlowFactorOnJam;
+        return 1f;
+    }
+
+    public static bool IsLinkJammed(object link) => SlowFactorForLink(link) < 1f;
 
     /// <summary>Сколько игровых минут осталось до рассасывания.</summary>
     public static float MinutesLeft(Jam j, double hoursAbs) =>

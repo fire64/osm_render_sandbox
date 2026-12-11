@@ -5184,10 +5184,10 @@ public partial class Main : Node3D
             new() { Center = new Vector3(6f, 0f, -1f), Levels = 9, Kind = "residential" },
         };
         var resA = HouseholdGen.Generate(pedSites, pedGraph,
-            new List<Vector3> { new(200f, 0f, 0f) }, 20261209u, 50, 5.5, 5.5f, 12,
+            new List<Vector3> { new(200f, 0f, 0f) }, null, 20261209u, 50, 5.5, 5.5f, 12,
             out int hhA, out int aptA, out int popA);
         var resB = HouseholdGen.Generate(pedSites, pedGraph,
-            new List<Vector3> { new(200f, 0f, 0f) }, 20261209u, 50, 5.5, 5.5f, 12,
+            new List<Vector3> { new(200f, 0f, 0f) }, null, 20261209u, 50, 5.5, 5.5f, 12,
             out int hhB, out int aptB, out int popB);
         bool resDet = resA.Count == resB.Count && hhA == hhB && aptA == aptB;
         for (int i = 0; i < resA.Count && resDet; i++)
@@ -5734,6 +5734,93 @@ public partial class Main : Node3D
             rp && rp2 && rp3 && rp4 ? 1 : 0, 1, 0.1);
         EmsSim.ResetStats();
         TrafficJamSim.ResetStats();
+
+        // Ф17.15 (v0.100): объезды через граф манёвров + школьные маршруты
+        var linkA = new RoadGraph.LaneLink
+        {
+            Points = new Vector3[] { new(0, 0, 0), new(10, 0, 0) },
+            Cum = new float[] { 0f, 10f }, Total = 10f, MaxSpeed = 8f,
+        };
+        var linkB = new RoadGraph.LaneLink
+        {
+            Points = new Vector3[] { new(10, 0, 0), new(20, 0, 0) },
+            Cum = new float[] { 0f, 10f }, Total = 10f, MaxSpeed = 8f,
+        };
+        var linkC = new RoadGraph.LaneLink
+        {
+            Points = new Vector3[] { new(10, 0, 0), new(10, 0, 10) },
+            Cum = new float[] { 0f, 10f }, Total = 10f, MaxSpeed = 8f,
+        };
+        linkA.Turns.Add(new RoadGraph.Turn { Target = linkB, Weight = 1f });
+        linkA.Turns.Add(new RoadGraph.Turn { Target = linkC, Weight = 1f });
+        TrafficJamSim.ResetStats();
+        LivingCity.DetoursTotal = 0;
+        var stA = new LivingCity.CarSimState { Rng = 42u, Link = linkA };
+        int pickB0 = 0;
+        for (int i = 0; i < 300; i++)
+            if (LivingCity.PickTurn(stA, linkA)?.Target == linkB) pickB0++;
+        TrafficJamSim.Report(0, 0.0, linkB);   // затор на B — объезд
+        var stA2 = new LivingCity.CarSimState { Rng = 42u, Link = linkA };
+        int pickB1 = 0, pickC1 = 0;
+        for (int i = 0; i < 300; i++)
+        {
+            var t = LivingCity.PickTurn(stA2, linkA);
+            if (t?.Target == linkB) pickB1++;
+            if (t?.Target == linkC) pickC1++;
+        }
+        bool det1 = pickB1 == 0 && pickC1 == 300 && LivingCity.DetoursTotal == 300;
+        TrafficJamSim.Report(1, 0.0, linkC);   // оба в заторе — как ехали
+        var stA3 = new LivingCity.CarSimState { Rng = 42u, Link = linkA };
+        int pickB2 = 0;
+        for (int i = 0; i < 300; i++)
+            if (LivingCity.PickTurn(stA3, linkA)?.Target == linkB) pickB2++;
+        TrafficJamSim.ResetStats();
+        LivingCity.DetoursTotal = 0;
+        Check("Ф17.15: объезд через граф манёвров — джем-линк B выкинут из жребия (0/300), оба джемные — жребий прежний",
+            pickB0 > 50 && det1 && pickB2 > 50 && TrafficJamSim.IsLinkJammed(linkB) == false ? 1 : 0, 1, 0.1);
+
+        TrafficJamSim.ResetStats();
+        var jam15 = TrafficJamSim.Report(3, 10.0, linkB);
+        bool j15 = TrafficJamSim.IsLinkJammed(linkB) &&
+                   !TrafficJamSim.IsLinkJammed(linkC) &&
+                   TrafficJamSim.SlowFactor(3) == 0.5f;
+        TrafficJamSim.Step(10.0 + 20.1 / 60.0);
+        bool j15b = !TrafficJamSim.IsLinkJammed(linkB) &&
+                    TrafficJamSim.MinutesLeft(jam15, 10.0 + 20.1 / 60.0) == 0f;
+        TrafficJamSim.ResetStats();
+        Check("Ф17.15: джем-линк (объект-ссылка) — затор по линку графа + по пути, диссипация 20 мин общая",
+            j15 && j15b ? 1 : 0, 1, 0.1);
+
+        // Школьный цикл: будни 07:20 → школа, 14:05 → домой
+        PedSim.ResetStats();
+        int home15 = -1, school15 = -1;
+        for (int n15 = 1; n15 < pedGraph.Nodes.Count && school15 < 0; n15++)
+        {
+            var rt15 = pedGraph.Route(0, n15);
+            if (rt15 is { Count: >= 2 }) { home15 = 0; school15 = n15; }
+        }
+        var stud = new Resident
+        {
+            Rng = 7u, Household = 0, HomeNode = home15, SchoolNode = school15,
+            IsStudent = true, Phase = ResPhase.Home, WaitTimer = 0,
+            Speed = 40f,   // быстрый проход маршрута в тесте
+        };
+        PedSim.StepResident(0.5f, 0.01, stud, pedGraph, 7.4, _ => false);
+        bool sch1 = stud.Phase == ResPhase.Walk && stud.WalkGoal == 3;
+        int guard15 = 0;
+        while (stud.Phase == ResPhase.Walk && guard15++ < 600)
+            PedSim.StepResident(3f, 0.001, stud, pedGraph, 7.5, _ => false);
+        bool sch2 = stud.Phase == ResPhase.AtSchool &&
+                    stud.Track.Contains("school@") &&
+                    Math.Abs(stud.SchoolEndAbs - 14.0) < 0.2 &&
+                    PedSim.ArrivedSchool == 1;
+        PedSim.StepResident(0.5f, 0.01, stud, pedGraph, 14.05, _ => false);
+        bool sch3 = stud.Phase == ResPhase.Walk && stud.WalkGoal == 2 &&
+                    stud.Track.Contains("home-bound@");
+        Check("Ф17.15: школьный маршрут §13.2-С1 — будни 07:20 вышел в школу, дошёл (AtSchool, уроки до 14:00), 14:05 домой",
+            home15 >= 0 && school15 > home15 && sch1 && sch2 && sch3 &&
+            PedSim.SchoolFactor(7.5, 0) == 1.4f ? 1 : 0, 1, 0.1);
+        PedSim.ResetStats();
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

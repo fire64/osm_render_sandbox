@@ -150,7 +150,7 @@ public sealed class PedGraph
 
 // --- жители: FSM суточного цикла (GDD §4.2/§11.3) --------------------------
 
-public enum ResPhase { Sleep, Home, Walk, AtStop, OnBus, Work }
+public enum ResPhase { Sleep, Home, Walk, AtStop, OnBus, Work, AtSchool }
 public enum ResProfile { Neat, Hurry, Stroller }   // аккуратист/спешка/гуляка
 public enum ResShift { Morning, Day, Night }        // 06–14 / 14–22 / 22–06
 
@@ -168,7 +168,8 @@ public sealed class Resident
     public List<int> Route;           // узлы маршрута (текущая прогулка)
     public int RouteIdx;
     public float EdgeT;               // пройдено по текущему ребру, м
-    public int WalkGoal;              // 0 = к остановке, 1 = на работу, 2 = домой
+    public int WalkGoal;              // 0 = остановка, 1 = работа, 2 = домой,
+                                      // 3 = школа (Ф17.15: школьные маршруты)
 
     public Vector3 Pos, Fwd = Vector3.Forward;
     public float Speed = 1.2f;        // м/с (реальное время кадра)
@@ -178,6 +179,11 @@ public sealed class Resident
     public float Wallet;              // кошелёк ₡ (M5, GDD §8.1: кошельки-числа)
     public int LunchPaid = -1;        // день последнего обеда (-1 — не обедал)
     public double WaitTimer;          // ожидание (игровые часы)
+
+    // Ф17.15 (v0.100, GDD §13.2-С1 «у школы толпа»): школьные маршруты
+    public bool IsStudent;            // ~25% жителей — школьники
+    public int SchoolNode = -1;       // узел графа у школы (или -1 — школ нет)
+    public double SchoolEndAbs;       // конец уроков (абсолютные часы)
 
     public int VisVariant, VisIdx;    // слот в MultiMesh-группе
     public string Track = "";         // трек приёмки «дом → остановка → работа → дом»
@@ -215,10 +221,12 @@ public static class PedSim
 
     // Накопительные счётчики приёмки («пик виден» количественно)
     public static int ArrivedStops, ArrivedWork, ArrivedHome, CrossingWaits;
+    public static int ArrivedSchool;   // Ф17.15: пришло в школу
 
     public static void ResetStats()
     {
         ArrivedStops = 0; ArrivedWork = 0; ArrivedHome = 0; CrossingWaits = 0;
+        ArrivedSchool = 0;
     }
 
     // Ф17.14 (v0.99, GDD §13.2-сценарий 1): «у школы толпа» и «дворы
@@ -264,19 +272,44 @@ public static class PedSim
                 }
                 if (r.WaitTimer <= 0)
                 {
-                    r.Route = graph.Route(r.HomeNode,
-                        r.WalkGoal == 1 ? r.WorkNode
-                            : r.WalkGoal == 2 ? r.HomeNode : r.StopNode);
-                    if (r.Route is { Count: >= 2 })
+                    // Ф17.15: школьник — будни 07:00–08:30 в школу; вне окна
+                    // (после уроков/выходные) сидит дома (v1, поездки — v2)
+                    bool schoolRun = r.IsStudent && r.SchoolNode >= 0 &&
+                        PedSim.WeekdayFromHours(hoursAbs) < 5 &&
+                        tod >= 7.0 && tod < 8.3;
+                    if (r.IsStudent && r.SchoolNode >= 0 && !schoolRun)
                     {
-                        r.Phase = ResPhase.Walk;
-                        r.RouteIdx = 0;
-                        r.EdgeT = 0f;
-                        r.Track += $"out@{r.Tod(hoursAbs):F1} ";
+                        r.WaitTimer = 0.5;
+                    }
+                    else if (schoolRun)
+                    {
+                        r.Route = graph.Route(r.HomeNode, r.SchoolNode);
+                        if (r.Route is { Count: >= 2 })
+                        {
+                            r.Phase = ResPhase.Walk;
+                            r.RouteIdx = 0;
+                            r.EdgeT = 0f;
+                            r.WalkGoal = 3;
+                            r.Track += $"school-run@{r.Tod(hoursAbs):F1} ";
+                        }
+                        else r.WaitTimer = 0.5;
                     }
                     else
                     {
-                        r.WaitTimer = 0.5; // дом отрезан от графа: час до повтора
+                        r.Route = graph.Route(r.HomeNode,
+                            r.WalkGoal == 1 ? r.WorkNode
+                                : r.WalkGoal == 2 ? r.HomeNode : r.StopNode);
+                        if (r.Route is { Count: >= 2 })
+                        {
+                            r.Phase = ResPhase.Walk;
+                            r.RouteIdx = 0;
+                            r.EdgeT = 0f;
+                            r.Track += $"out@{r.Tod(hoursAbs):F1} ";
+                        }
+                        else
+                        {
+                            r.WaitTimer = 0.5; // дом отрезан от графа: час до повтора
+                        }
                     }
                 }
                 break;
@@ -326,6 +359,23 @@ public static class PedSim
                         r.Track += $"home-bound@{r.Tod(hoursAbs):F1} ";
                     }
                     else r.WorkEndAbs += 0.5; // нет пути — «переработка»
+                }
+                break;
+
+            case ResPhase.AtSchool:
+                // Ф17.15: уроки до 14:00 → пешком домой (без зарплаты/обеда)
+                if (hoursAbs >= r.SchoolEndAbs)
+                {
+                    r.Route = graph.Route(r.SchoolNode, r.HomeNode);
+                    if (r.Route is { Count: >= 2 })
+                    {
+                        r.Phase = ResPhase.Walk;
+                        r.RouteIdx = 0;
+                        r.EdgeT = 0f;
+                        r.WalkGoal = 2;
+                        r.Track += $"home-bound@{r.Tod(hoursAbs):F1} ";
+                    }
+                    else r.SchoolEndAbs += 0.5;
                 }
                 break;
         }
@@ -396,6 +446,12 @@ public static class PedSim
                 r.WorkEndAbs = hoursAbs + ShiftLen;
                 r.Track += $"work@{r.Tod(hoursAbs):F1} ";
                 ArrivedWork++;
+                break;
+            case 3: // дошёл до школы (Ф17.15): уроки до 14:00
+                r.Phase = ResPhase.AtSchool;
+                r.SchoolEndAbs = hoursAbs + PedGraph.HoursUntil(hoursAbs, 14.0);
+                r.Track += $"school@{r.Tod(hoursAbs):F1} ";
+                ArrivedSchool++;
                 break;
             default: // дома
                 r.Phase = ResPhase.Home;

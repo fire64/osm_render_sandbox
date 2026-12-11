@@ -18,7 +18,7 @@ public static class HouseholdGen
     /// busStops — позиции bus_stop (узлы остановок на графе).</summary>
     public static List<Resident> Generate(
         List<OsmMeshBuilder.ResidentialSite> sites, PedGraph graph,
-        List<Vector3> busStops, uint seed, int maxResidents,
+        List<Vector3> busStops, List<Vector3> schoolPois, uint seed, int maxResidents,
         double startHoursAbs, float startHourOfDay, int represCoeff,
         out int households, out int apartments, out int populationEstimate)
     {
@@ -39,6 +39,17 @@ public static class HouseholdGen
                 if (n >= 0 && graph.Nodes[n].DistanceTo(bp) < 25f &&
                     stopSet.Add(n))
                     stopNodes.Add(n);
+            }
+
+        // Ф17.15: узлы школ (POI amenity=school → ближайший узел графа в 60 м)
+        var schoolNodes = new List<int>();
+        if (schoolPois != null)
+            foreach (var sp in schoolPois)
+            {
+                int n = graph.NearestNode(sp);
+                if (n >= 0 && graph.Nodes[n].DistanceTo(sp) < 60f &&
+                    !schoolNodes.Contains(n))
+                    schoolNodes.Add(n);
             }
 
         uint rng = seed;
@@ -88,6 +99,12 @@ public static class HouseholdGen
                 r.StopNode = PickStop(graph, homeNode, stopNodes, ref rng);
                 // Работа: узел графа ≥ 300 м от дома (аттрактор v1)
                 r.WorkNode = PickWork(graph, homeNode, r.StopNode, ref rng);
+                // Ф17.15: ~25% — школьники; школа — ближайший узел к POI
+                // amenity=school (случайный POI по Rng, детерминированно)
+                r.IsStudent = (r.Rng >> 20 & 3u) == 0u;
+                if (r.IsStudent && schoolNodes.Count > 0)
+                    r.SchoolNode = schoolNodes[
+                        (int)((r.Rng >> 22) % (uint)schoolNodes.Count)];
 
                 double wakeHour = r.Shift switch
                 {
