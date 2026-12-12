@@ -2204,6 +2204,10 @@ public static partial class LivingCity
                     _hintText = _hintText.Length > 0
                         ? _busHint + "\n" + _hintText
                         : _busHint;
+                if (_courierHint.Length > 0)   // Ф17.18: смена курьера поверх
+                    _hintText = _hintText.Length > 0
+                        ? _courierHint + "\n" + _hintText
+                        : _courierHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -2926,6 +2930,246 @@ public static partial class LivingCity
                              $"{dNext:F0} м, кошелёк {EconomySim.PlayerWallet:0.0} ₡");
                 }
             }
+        }
+
+        // Ф17.18 (v0.103, GDD §8.2): смена «курьер» — доставки по адресам
+        // (пешком/ТС), [R] взять заказ, [E] забрать/доставить, [X] закрыть.
+        private CourierShift _courierShift = new();
+        private PlayerAgentNode _courierAgent;
+        private int _courierOrderId;
+        private uint _courierRng = 20261212u;
+        private float _courierSpawnTimer;
+        private double _courierMetricTimer;
+        private bool _courierRPrev, _courierEPrev, _courierXPrev;
+        private ParcelOrder _courierPendingOrder;
+        private bool _courierPending, _courierStarted;
+        private float _courierXCool;   // пауза старт/закрытие (одна рамка)
+        private float _courierPuY, _courierDrY;   // высоты точек (узлы/рельеф)
+        private string _courierHint = "";
+
+        /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
+        /// StepBusJob). Смена стартует сразу (пешком/ТС §8.2), закрывается
+        /// [X]; заказы на телефон, забор посылки и доставка у адреса [E]
+        /// (8 м пешком, 12 м в ТС).</summary>
+        public void StepCourierJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_COURIER_JOB") == "1";
+            if (!job || agent?.Cam == null) return;
+            _courierAgent = agent;
+            float dt = (float)delta;
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_COURIER_DEMO") == "1";
+
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_courierEPrev;
+            _courierEPrev = eKey;
+            bool rKey = Input.IsKeyPressed(Key.R);
+            bool rPress = rKey && !_courierRPrev;
+            _courierRPrev = rKey;
+            bool xKey = Input.IsKeyPressed(Key.X);
+            bool xPress = xKey && !_courierXPrev;
+            _courierXPrev = xKey;
+            if (demo) ePress = rPress = xPress = false;   // демо: без клавиш
+            _courierXCool -= dt;
+
+            var sh = _courierShift;
+            bool inCar = agent.InCar && agent.Car != null;
+            Vector2 pos = inCar
+                ? agent.Car.Pos
+                : new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+            float radius = inCar ? 12f : 8f;   // как посадка такси/пешеход
+
+            // закрытие смены: [X], в демо — автоматически после 3 доставок
+            // (до старта — одна рамка не должна и закрыть, и открыть сразу)
+            if (sh.Active && (xPress || (demo && sh.Delivered >= 3)))
+            {
+                float pay = CourierShiftSim.EndShift(sh);
+                EconomySim.PlayerWallet += pay;
+                float total = pay + sh.PaySum + sh.BonusSum;
+                ShowToast($"Смена закрыта: итого +{total:0.0} ₡, " +
+                          $"доставок {sh.Delivered}");
+                GD.Print($"[courier-metrics] смена закрыта: заказов " +
+                         $"{sh.Issued}, доставок {sh.Delivered}, просрочено " +
+                         $"{sh.Expired}, в срок {sh.OnTime}/" +
+                         $"{Math.Max(sh.Delivered, 1)}, опозданий {sh.Late}, " +
+                         $"оплаты {sh.PaySum:0.0} ₡, бонусы " +
+                         $"{sh.BonusSum:0.0} ₡, база {pay:0} ₡, " +
+                         $"итого +{total:0.0} ₡");
+                // демо-смена завершена: выходим из ТС — лог CI чистый
+                if (demo && _courierAgent != null && _courierAgent.InCar)
+                    _courierAgent.ToggleCar();
+                _courierHint = "";
+                _courierPending = false;
+                _courierPendingOrder = null;
+                HideTaxiMark();
+                _courierXCool = 0.6f;   // одна рамка — одно действие по [X]
+                return;
+            }
+
+            // старт: автоматически один раз; повторная смена — снова [X]
+            if (!sh.Active && (!_courierStarted ||
+                               (xPress && _courierXCool <= 0f)))
+            {
+                _courierShift = new CourierShift
+                { Active = true, StartHours = _hoursAbs };
+                _courierStarted = true;
+                ShowToast("Смена курьера: доставки по адресам — [R] взять заказ");
+                GD.Print("[courier] смена начата (GOR_COURIER_JOB=1, " +
+                         "посылка 4 ₡ + 1 ₡/км, база 35 ₡ §8.2)");
+            }
+            sh = _courierShift;
+            if (!sh.Active) return;
+
+            if (demo && !agent.InCar)
+            {
+                _courierHint = "";   // демо: заказы ждут ТС
+                return;
+            }
+
+            if (CourierShiftSim.ExpireStale(sh, _hoursAbs) > 0)
+                ShowToast("Посылку не забрали вовремя — заказ ушёл");
+
+            // спавнер заказов: свободен — через паузу новый (демо — сразу)
+            if (sh.Current == null)
+            {
+                _courierSpawnTimer += dt;
+                float gap = demo ? 0.8f : 6f;
+                if (_courierSpawnTimer >= gap &&
+                    PedNet is { Nodes.Count: > 8 })
+                {
+                    _courierSpawnTimer = 0f;
+                    var pts = demo
+                        ? DemoCourierPoints(agent.Car)
+                        : PickCourierPoints(pos);
+                    if (pts.HasValue)
+                    {
+                        var o = CourierShiftSim.MakeOrder(++_courierOrderId,
+                            pts.Value.Pickup, pts.Value.Drop, _hoursAbs);
+                        sh.Issued++;
+                        if (demo) CourierShiftSim.Accept(sh, o, _hoursAbs);
+                        _courierPendingOrder = demo ? null : o;
+                        _courierPending = _courierPendingOrder != null;
+                    }
+                }
+            }
+
+            // телефон: взять заказ [R] (v1: одна активная посылка)
+            string phoneLine = _courierPending && _courierPendingOrder != null &&
+                sh.Current == null
+                ? $"[R] ВЗЯТЬ ЗАКАЗ №{_courierPendingOrder.Id} · " +
+                  $"{_courierPendingOrder.DistanceM / 1000f:F1} км · " +
+                  $"{_courierPendingOrder.Pay:0.0} ₡"
+                : "";
+            if (_courierPending && _courierPendingOrder != null &&
+                sh.Current == null && rPress &&
+                CourierShiftSim.Accept(sh, _courierPendingOrder, _hoursAbs))
+            {
+                _courierPending = false;
+                _courierPendingOrder = null;
+                ShowToast($"Заказ №{sh.Current.Id} принят — к отправителю");
+            }
+
+            // фазы посылки: к отправителю / несём к адресу; HUD — две строки
+            string courierLine = "";
+            if (sh.Current is { } cur)
+            {
+                float dPu = pos.DistanceTo(cur.Pickup);
+                float dDr = pos.DistanceTo(cur.Drop);
+                if (cur.State == ParcelState.ToPickup && dPu < radius &&
+                    (ePress || demo))
+                {
+                    CourierShiftSim.TakeParcel(sh);
+                    ShowToast($"Посылка №{cur.Id} у курьера — " +
+                              $"к адресу {dDr:F0} м");
+                }
+                else if (cur.State == ParcelState.Carrying && dDr < radius &&
+                         (ePress || demo))
+                {
+                    var (p, bonus, onTime) =
+                        CourierShiftSim.Deliver(sh, _hoursAbs);
+                    EconomySim.PlayerWallet += p + bonus;
+                    ShowToast(onTime
+                        ? $"Заказ №{cur.Id}: +{p:0.0} ₡ +бонус {bonus:0.0} ₡ (в срок)"
+                        : $"Заказ №{cur.Id}: +{p:0.0} ₡ (опоздал)");
+                }
+
+                courierLine = cur.State == ParcelState.ToPickup
+                    ? $"КУРЬЕР №{cur.Id} · {cur.Pay:0.0} ₡ · отправитель {dPu:F0} м" +
+                      (dPu < radius ? " [E] забрать" : "")
+                    : $"КУРЬЕР №{cur.Id} · {cur.Pay:0.0} ₡ · адрес {dDr:F0} м" +
+                      (dDr < radius ? " [E] доставить" : "");
+                ShowTaxiMark(cur.State == ParcelState.ToPickup
+                    ? cur.Pickup : cur.Drop,
+                    cur.State == ParcelState.ToPickup);
+            }
+            else HideTaxiMark();
+            _courierHint = courierLine.Length > 0
+                ? (phoneLine.Length > 0 ? courierLine + "\n" + phoneLine : courierLine)
+                : phoneLine;
+
+            // метрики смены (GOR_COURIER_METRICS=1, раз в 10 с)
+            _courierMetricTimer += dt;
+            if (_courierMetricTimer >= 10f)
+            {
+                _courierMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_COURIER_METRICS") == "1")
+                    GD.Print($"[courier-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"заказов {sh.Issued}, принят/доставлено " +
+                             $"{sh.Accepted}/{sh.Delivered}, просрочено " +
+                             $"{sh.Expired}, в срок {sh.OnTime}, опозданий " +
+                             $"{sh.Late}, оплаты {sh.PaySum:0.0} ₡, бонусы " +
+                             $"{sh.BonusSum:0.0} ₡, кошелёк " +
+                             $"{EconomySim.PlayerWallet:0.0} ₡");
+            }
+        }
+
+        /// <summary>Точка заказа курьера у узлов пешеходной сети: отправитель —
+        /// узел в 40–400 м (пешком дойти), адрес — другой узел в 250–600 м от
+        /// него (окно «в срок» идёт в игровых часах §11.3, урок Ф17.17).</summary>
+        private (Vector2 Pickup, Vector2 Drop)? PickCourierPoints(Vector2 cur)
+        {
+            for (int a = 0; a < 12; a++)
+            {
+                _courierRng = _courierRng * 1664525u + 1013904223u;
+                int ri = (int)((_courierRng >> 8) % (uint)_residents.Count);
+                var r = _residents[ri];
+                int pn = r.HomeNode >= 0 ? r.HomeNode : r.StopNode;
+                if (pn < 0) continue;
+                var pu = PedNet.Nodes[pn];
+                var pu2 = new Vector2(pu.X, pu.Z);
+                float dCur = pu2.DistanceTo(cur);
+                if (dCur < 40f || dCur > 400f) continue;
+                _courierPuY = pu.Y;
+                for (int b = 0; b < 12; b++)
+                {
+                    _courierRng = _courierRng * 1664525u + 1013904223u;
+                    int di = (int)((_courierRng >> 8) % (uint)_residents.Count);
+                    var r2 = _residents[di];
+                    int dn = r2.HomeNode >= 0 ? r2.HomeNode : r2.StopNode;
+                    if (dn < 0) continue;
+                    var dr = PedNet.Nodes[dn];
+                    var dr2 = new Vector2(dr.X, dr.Z);
+                    float dLeg = pu2.DistanceTo(dr2);
+                    if (dLeg < 250f || dLeg > 600f) continue;
+                    _courierDrY = dr.Y;
+                    return (pu2, dr2);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Демо-приёмка: отправитель и адрес по курсу ТС —
+        /// автопрогон едет вперёд (W) и проходит обе точки по прямой.</summary>
+        private (Vector2 Pickup, Vector2 Drop)? DemoCourierPoints(PlayerCar car)
+        {
+            var f = car.ForwardXZ();
+            var pu = car.Pos + f * 25f;
+            var dr = car.Pos + f * 90f;
+            _courierPuY = _courierAgent?.GroundAt?.Invoke(pu.X, pu.Y) ?? 0f;
+            _courierDrY = _courierAgent?.GroundAt?.Invoke(dr.X, dr.Y) ?? 0f;
+            return (pu, dr);
         }
 
         /// <summary>Автопилот демо (GOR_BUS_DEMO=1): следование по пути

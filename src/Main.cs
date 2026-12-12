@@ -1934,6 +1934,7 @@ public partial class Main : Node3D
             _livingCity.StepPlayerBus(_agent, delta);   // Ф17.4: пассажир ОТ
             _livingCity.StepTaxiJob(_agent, delta);   // Ф17.16: смена таксиста
             _livingCity.StepBusJob(_agent, delta);   // Ф17.17: смена автобусника
+            _livingCity.StepCourierJob(_agent, delta);   // Ф17.18: смена курьера
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -5905,6 +5906,52 @@ public partial class Main : Node3D
 
         Check("Ф17.17: расписание §9.1 (путь/8 м/с + 10 с стоянки) — окно «вовремя» −30/+60 с, терминал, раннее прибытие, опоздание, зарплата 55 + 10×вовремя §8.2",
             bf1 && bf1b && bf2 && bf3 ? 1 : 0, 1, 0.1);
+
+        // Ф17.18 (v0.103): смена «курьер» — оплата/оценка/бонус/закрытие
+        bool cf1 = MathF.Abs(CourierShiftSim.Pay(1200f) - 5.2f) < 0.01f &&
+                   MathF.Abs(CourierShiftSim.Pay(0f) - 4f) < 0.01f &&
+                   Math.Abs(CourierShiftSim.EstimateHours(1200f) - 11.0) < 0.01;
+        var shift18 = new CourierShift { Active = true, StartHours = 8.0 };
+        var ord18 = CourierShiftSim.MakeOrder(1, new Vector2(0, 0),
+            new Vector2(1200, 0), 8.0);   // 1.2 км → 5.2 ₡, дедлайн 19.0 ч (§11.3)
+        bool cf2 = MathF.Abs(ord18.Pay - 5.2f) < 0.01f &&
+                   Math.Abs(ord18.DeadlineHours - 19.0) < 0.01 &&
+                   CourierShiftSim.Accept(shift18, ord18, 8.0);
+        bool cf2b = CourierShiftSim.TakeParcel(shift18) &&
+                    !CourierShiftSim.TakeParcel(shift18) &&   // несём — второй забор нет
+                    !CourierShiftSim.Accept(shift18, CourierShiftSim.MakeOrder(2,
+                        new Vector2(0, 0), new Vector2(100, 0), 8.0), 8.0);
+        var (pay18, bon18, onT18) = CourierShiftSim.Deliver(shift18, 12.0);
+        bool cf3 = MathF.Abs(pay18 - 5.2f) < 0.01f &&
+                   MathF.Abs(bon18 - 1.3f) < 0.01f && onT18 &&
+                   shift18.Delivered == 1 && shift18.OnTime == 1 &&
+                   shift18.Current == null;
+        Check("Ф17.18: посылка 4 ₡ + 1 ₡/км и полный цикл — дедлайн §11.3 (секунды/60), забор/доставка, бонус «в срок» 25 %",
+            cf1 && cf2 && cf2b && cf3 ? 1 : 0, 1, 0.1);
+
+        var shift18b = new CourierShift { Active = true };
+        var ord18b = CourierShiftSim.MakeOrder(3, new Vector2(0, 0),
+            new Vector2(600, 0), 8.0);   // дедлайн 16.5 ч
+        CourierShiftSim.Accept(shift18b, ord18b, 8.0);
+        int exp18 = CourierShiftSim.ExpireStale(shift18b,
+            ord18b.DeadlineHours + 0.01);
+        bool cf4 = exp18 == 1 && shift18b.Expired == 1 &&
+                   shift18b.Current == null;
+        var ord18c = CourierShiftSim.MakeOrder(4, new Vector2(0, 0),
+            new Vector2(600, 0), 8.0);
+        CourierShiftSim.Accept(shift18b, ord18c, 8.0);
+        CourierShiftSim.TakeParcel(shift18b);
+        var (pay18b, bon18b, onT18b) = CourierShiftSim.Deliver(shift18b,
+            ord18c.DeadlineHours + 0.5);   // опоздал — без бонуса
+        bool cf5 = MathF.Abs(pay18b - 4.6f) < 0.01f && bon18b == 0f && !onT18b &&
+                   shift18b.Late == 1 &&
+                   CourierShiftSim.EndShift(shift18b) == 35f &&
+                   !shift18b.Active &&
+                   CourierShiftSim.EndShift(shift18b) == 0f;
+        var shift18c = new CourierShift();   // неактивная: заказ не взять
+        bool cf6 = !CourierShiftSim.Accept(shift18c, ord18c, 8.0);
+        Check("Ф17.18: просрочка у отправителя + опоздание без бонуса + закрытие смены (база 35 ₡ §8.2, повтор — 0, неактивная не берёт)",
+            cf4 && cf5 && cf6 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

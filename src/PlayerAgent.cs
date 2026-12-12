@@ -895,6 +895,20 @@ public partial class PlayerAgentNode : Node3D
             }
             return;
         }
+        // Ф17.18: курьер-демо (GOR_COURIER_DEMO=1) — поездка W, живой цикл
+        // смены курьера (забор → доставка ×3), автозакрытие смены в LivingCity
+        if (System.Environment.GetEnvironmentVariable("GOR_COURIER_DEMO") == "1")
+        {
+            if (InCar && t >= 3.2) _demoDriveW = true;
+            Once("courierstop", 32.0, () => _demoDriveW = false);
+            Once("courierexit", 32.5, () => ToggleCar());
+            if (t >= 33.0)
+            {
+                GD.Print("[player] DEMO: курьер-смена готова, выход");
+                GetTree().Quit();
+            }
+            return;
+        }
         Once("stop", 5.8, () => _demoDriveW = false);
         Once("exit", 6.2, () => ToggleCar());
         Once("shot4", 7.0, () =>
