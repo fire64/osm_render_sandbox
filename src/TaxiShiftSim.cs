@@ -1,3 +1,4 @@
+using System;
 using Godot;
 
 /// <summary>
@@ -28,6 +29,8 @@ public sealed class TaxiShift
     public int HarshBrakes;           // за текущую поездку (гасит «гладко»)
     public TaxiOrder Current;         // активный заказ (один за раз, v1)
     public double RideStartHours;
+    public float OdometerM;           // Ф17.21: пробег за смену (одометр)
+    public float RideM;               // Ф17.21: пройдено в текущей поездке
 }
 
 public static class TaxiShiftSim
@@ -61,6 +64,30 @@ public static class TaxiShiftSim
         return m > 1f ? $" ×{m:0.##}" : "";
     }
 
+    /// <summary>Ф17.21: таксометр — текущий счёт поездки. Считается
+    /// пропорционально пройденному (от 0 до тарифа заказа, включая
+    /// вечерний/ночной множитель — он уже в Fare), на переезде после
+    /// адреса счёт не растёт (cap = Fare). Поездка не начата (RideM
+    /// ≤ 0.5 м) — счёт 0.</summary>
+    public static float MeterFare(TaxiOrder o, float rideM)
+    {
+        if (o == null || rideM <= 0.5f) return 0f;
+        float frac = Math.Clamp(rideM / MathF.Max(o.DistanceM, 1f), 0f, 1f);
+        return o.Fare * frac;
+    }
+
+    /// <summary>Ф17.21: интегратор пробега (за кадр, скорость × dt).
+    /// Одометр смены растёт всегда; счёт поездки — только с пассажиром
+    /// (Aboard). Возвращает текущий счёт для HUD.</summary>
+    public static float DriveMeters(TaxiShift sh, float distM)
+    {
+        if (sh == null || distM <= 0f) return 0f;
+        sh.OdometerM += distM;
+        if (sh.Current is { State: TaxiRideState.Aboard })
+            sh.RideM += distM;
+        return MeterFare(sh.Current, sh.RideM);
+    }
+
     /// <summary>Оценка времени поездки: городские ~10 м/с с запасом 1.5×
     /// плюс минута на посадку (часы игрового времени).</summary>
     public static double EstimateHours(float distM) =>
@@ -92,6 +119,7 @@ public static class TaxiShiftSim
         sh.Current = o;
         sh.Accepted++;
         sh.RideStartHours = hours;
+        sh.RideM = 0f;                    // Ф17.21: счёт поездки с нуля
         return true;
     }
 
@@ -128,6 +156,7 @@ public static class TaxiShiftSim
         sh.Delivered++;
         sh.Current = null;
         sh.HarshBrakes = 0;
+        sh.RideM = 0f;                    // Ф17.21: поездка завершена
         return (o.Fare, bonus, onTime);
     }
 

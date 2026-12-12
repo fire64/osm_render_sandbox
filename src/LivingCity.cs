@@ -2520,6 +2520,7 @@ public static partial class LivingCity
                          $"гладких {_taxiShift.Smooth}, тарифы " +
                          $"{_taxiShift.FaresSum:0.0} ₡, бонусы " +
                          $"{_taxiShift.BonusSum:0.0} ₡, база {pay:0} ₡, " +
+                         $"пробег {_taxiShift.OdometerM / 1000f:0.0} км, " +
                          $"итого +{total:0.0} ₡");
                 ClearTaxiPax();
                 HideTaxiMark();
@@ -2621,9 +2622,9 @@ public static partial class LivingCity
                       $"{TaxiShiftSim.MultLabel(_hoursAbs)} · " +
                       $"пассажир {dPu:F0} м" +
                       (dPu < 12f ? " [E] посадка" : "")
-                    : $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡" +
-                      $"{TaxiShiftSim.MultLabel(_hoursAbs)} · " +
-                      $"адрес {dDr:F0} м" +
+                    : $"ТАКСИ №{cur.Id} · счёт " +
+                      $"{TaxiShiftSim.MeterFare(cur, sh.RideM):0.0} ₡ " +
+                      $"(из {cur.Fare:0.0}) · адрес {dDr:F0} м" +
                       (dDr < 12f ? " [E] высадка" : "");
                 ShowTaxiMark(cur.State == TaxiRideState.ToPickup
                     ? cur.Pickup : cur.Drop,
@@ -2631,6 +2632,8 @@ public static partial class LivingCity
             }
             else HideTaxiMark();
             StepTaxiPax(agent, sh, carPos);   // Ф17.19: 3D-пассажир
+            // Ф17.21: таксометр-одометр — пробег за кадр (задний ход не мотает)
+            TaxiShiftSim.DriveMeters(sh, MathF.Max(agent.Car.Speed, 0f) * dt);
             _taxiHint = taxiLine.Length > 0
                 ? (phoneLine.Length > 0 ? taxiLine + "\n" + phoneLine : taxiLine)
                 : phoneLine;
@@ -2646,6 +2649,7 @@ public static partial class LivingCity
                              $"заказов {sh.Issued}, принят/доставлено " +
                              $"{sh.Accepted}/{sh.Delivered}, просрочено " +
                              $"{sh.Expired}, вовремя {sh.OnTime}, гладких " +
+                             $"{sh.Smooth}, пробег {sh.OdometerM / 1000f:0.0} км, " +
                              $"{sh.Smooth}, тарифы {sh.FaresSum:0.0} ₡, " +
                              $"бонусы {sh.BonusSum:0.0} ₡, кошелёк " +
                              $"{EconomySim.PlayerWallet:0.0} ₡");

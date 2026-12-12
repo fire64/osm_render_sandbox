@@ -1,0 +1,408 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+
+=== godot_osm_render :: Этап 2: ландшафт + спутник + OSM-данные (здания/дороги) ===
+Engine: 4.7.2-stable (official)
+Центр: 46.737291N 38.288904E | terrain z13 r0 | спутник z15 | mesh 513 | texture 2048 | hScale 1 | OSM: auto
+[clouds] 9 кучевых облаков
+[3] bbox: N 46.73986, S 46.70974, W 38.27637, E 38.32031
+[1] terrain-тайлы 1/1 за 9 мс
+[2] сетка 513x513, шаг 6.5 м, высоты -6..12 м (15 мс)
+[4] satellite-тайлы 16/16 за 7 мс
+[5] склейка 4x4 тайлов по 256px, пропущено 0 (12 мс)
+[5] текстура 2048x2048 готова
+[6] меш: 263169 вершин, 524288 треугольников (53 мс) [arrays]
+[chk] badVerts=0 badNorms=0 badUvs=0 n=513 surface_aabb=(3352.6848, 17.612955, 3352.6848)
+[dbg] surface_count=1 aabb_pos=(0, -5.721012, 0) aabb_size=(3352.6848, 17.612955, 3352.6848)
+[dedup] корпусов-дублей поверх building:part убрано: путей 23, отношений 0
+[7] OSM: 32732 узлов, 7972 путей, 53 отношений, источник osmapi (из кэша) за 267 мс
+[7] зданий:4383 дорог:974 (footway:489 service:367 residential:58 steps:25 tertiary:18 path:5 pedestrian:4 unclassified:3) водотоков:20 ж-д:56 landuse:230 natural:135 leisure:87 amenity:76 barrier:1857 тегированных узлов:3041
+[bld] nodes 20000/32732 t=3261 мс
+[power] опор 0 OSM + 0 уличных, пролётов 0
+[dbg] accs: bld=1399308 roads=294156 bar=424422 water=3603 land=9981
+[traffic-sim] v1: узлов 13 (сигнальных 2), звеньев 39, запретов манёвров 2, машин 135
+[ems] юниты 5 (полиция 2, скорая 1, пожарная 1, спецназ 0, эвакуатор 1) — розыск 0★: блок-постов 0, деэскалация через 30 с — GOR_EMS_METRICS=1: метрики
+[city-residents] v1: зданий 1003, домохозяйств 122, квартир 2718, жителей 80 (население ~97 тыс), узлов графа 5367, переходов 137, остановок 28, линий ОТ 3, старт CityHours=15.00 (GOR_DAYTIME=—)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+[living] авто:135 автоб:27 тролл:0 трамв:0 реч:0 пеш:350 | колеса:0 краны:14 маяки:2
+[cam] пешеход вкл (клавиша N/GOR_PED): посадка y=1.9 (глаза 1.7 м над рельефом)
+[player] житель включён: контуров 4205, рёбер 21339; машина (917,368)
+[nilog] notimplemented.txt: 22 записей -> /home/z/my-project/godot_osm_render/screenshots/notimplemented.txt
+[nilog] дубль -> /home/z/my-project/godot_osm_render/notimplemented.txt
+[8] OSM-меши: зданий:4310 дорог:963 вода:40 фонари-lit:777  окна-ряды:15723 ландшафт:202 барьеры:2003 | мультиполигонов:13 мостов:18 тоннелей-пропущено:0 обрезано частичных:52 отброшено:0 разомкнутых колец:0 вода-скипнуто:0 фолбэков-трианг:14 жд:56 аэро:0 парковок:23 море:5 порт:47 ёмк:19 power:9 спец:81 POI:2565 (деревья:963, инвентарь площадок:48) навесы:172 знаки-ограничений:10 (скипнуто:5) лежачих:4 (скипнуто:0) площади:6, вершин OSM-мешей:2131470 | инстансов-пропов:3443 (86 групп) | ПГ-люк:29 такт:11 остр:0 seamark:0 | цоколь:21647 горящих окон:12792 фото-окон:18750 витрин:1720 пена:139 за 5258 мс
+[rooflog] итог: оформлено 2456, плоских с формой 0; детальный журнал: GOR_ROOF_LOG=1
+[9] подписи: place 31 + POI 300 + улиц 32 + адресных 996 + вывесок 240 за 47 мс
+[spawn] точка 46.737291,38.288904 → мир (956.5, 286.1), обратное: 46.737291,38.288904
+[9c] дым труб: эмиттеров 11
+[stream] стример готов: z13 старт (4967,2890)..(4967,2890), тайл 3353 м, margin 0.35, keepRadius 1, maxTiles 6
+[fly] свободная камера включена: pos=(956.46106, 1.1030326, 286.05334) fwd=(-0, -0, -1)
+[pick] пикер: 12509 объектов, источников 7, размеры: 1399308,294156,2769,9981,424422,158400,372
+[pick] валидация: 12509 записей согласованы с источниками
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 2, активно: 1/6)
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[stream] стыковка кромок рельефа тайла (4967,2889): 1 гран.
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[power] опор 0 OSM + 0 уличных, пролётов 0
+[dbg] accs: bld=14502 roads=2046 bar=8922 water=690 land=1233
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[living] авто:0 автоб:0 тролл:0 трамв:0 реч:0 пеш:12 | колеса:0 краны:0 маяки:0
+[stream] OSM тайла (4967,2889): зд:51 дор:11 верш:27393 инст:159 pick:321, 314 мс (bg)
+[stream] тайл z13 (4967,2889) готов за 320 мс (активно: 2/6)
+[stream] старт подгрузки тайла z13 (4966,2890) (очередь: 1, активно: 2/6)
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[stream] стыковка кромок рельефа тайла (4966,2890): 1 гран.
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[dedup] тайл (4966,2890): убрано путей 15, отношений 0
+[player] DEMO: кадр 1-е лицо
+[shot] ручной скриншот: /home/z/my-project/godot_osm_render/screenshots/manual_20261212_170206.png
+[player] DEMO: кадр 3-е лицо
+[shot] ручной скриншот: /home/z/my-project/godot_osm_render/screenshots/manual_20261212_170208.png
+[player] сели в ТС: WASD — руль/газ, Space — ручник, F — выйти
+[taxi] смена начата (GOR_TAXI_JOB=1, тариф 5 ₡ + 2 ₡/км §8.5)
+[taxi-pax] пассажир ждёт у точки посадки (заказ №1)
+[player] DEMO: кадр в движении
+[shot] ручной скриншот: /home/z/my-project/godot_osm_render/screenshots/manual_20261212_170211.png
+[taxi-pax] пассажир в кабине (3D) — к адресу
+[bld] nodes 20000/46565 t=6571 мс
+[bld] nodes 40000/46565 t=6616 мс
+[power] опор 3 OSM + 0 уличных, пролётов 2
+[dbg] accs: bld=1743072 roads=255102 bar=467322 water=2355 land=11751
+[traffic-sim] v1: узлов 11 (сигнальных 1), звеньев 34, запретов манёвров 0, машин 139
+[ems] юниты 5 (полиция 2, скорая 1, пожарная 1, спецназ 0, эвакуатор 1) — розыск 0★: блок-постов 0, деэскалация через 30 с — GOR_EMS_METRICS=1: метрики
+[city-residents] v1: зданий 2336, домохозяйств 293, квартир 5648, жителей 80 (население ~203 тыс), узлов графа 8636, переходов 27, остановок 26, линий ОТ 0, старт CityHours=12.00 (GOR_DAYTIME=—)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<LoadStreamTileAsyncBg>d__159.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:7129)
+       [8] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.ExecutionContextCallback(object)
+       [9] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [10] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [11] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [12] void System.Threading.Tasks.Task.RunContinuations(object)
+       [13] bool System.Threading.Tasks.Task`1.TrySetResult(TResult)
+       [14] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1.SetExistingTaskResult(System.Threading.Tasks.Task`1[TResult], TResult)
+       [15] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [16] void GodotOsmRender.Main+<WaitFrames>d__115.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:1341)
+       [17] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [18] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [19] void Godot.SignalAwaiter.SignalCallback(nint, Godot.NativeInterop.godot_variant**, int, Godot.NativeInterop.godot_bool*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/SignalAwaiter.cs:65)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<LoadStreamTileAsyncBg>d__159.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:7129)
+       [8] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.ExecutionContextCallback(object)
+       [9] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [10] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [11] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [12] void System.Threading.Tasks.Task.RunContinuations(object)
+       [13] bool System.Threading.Tasks.Task`1.TrySetResult(TResult)
+       [14] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1.SetExistingTaskResult(System.Threading.Tasks.Task`1[TResult], TResult)
+       [15] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [16] void GodotOsmRender.Main+<WaitFrames>d__115.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:1341)
+       [17] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [18] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [19] void Godot.SignalAwaiter.SignalCallback(nint, Godot.NativeInterop.godot_variant**, int, Godot.NativeInterop.godot_bool*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/SignalAwaiter.cs:65)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<LoadStreamTileAsyncBg>d__159.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:7129)
+       [8] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.ExecutionContextCallback(object)
+       [9] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [10] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [11] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [12] void System.Threading.Tasks.Task.RunContinuations(object)
+       [13] bool System.Threading.Tasks.Task`1.TrySetResult(TResult)
+       [14] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1.SetExistingTaskResult(System.Threading.Tasks.Task`1[TResult], TResult)
+       [15] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [16] void GodotOsmRender.Main+<WaitFrames>d__115.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:1341)
+       [17] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [18] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [19] void Godot.SignalAwaiter.SignalCallback(nint, Godot.NativeInterop.godot_variant**, int, Godot.NativeInterop.godot_bool*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/SignalAwaiter.cs:65)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<LoadStreamTileAsyncBg>d__159.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:7129)
+       [8] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.ExecutionContextCallback(object)
+       [9] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [10] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [11] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [12] void System.Threading.Tasks.Task.RunContinuations(object)
+       [13] bool System.Threading.Tasks.Task`1.TrySetResult(TResult)
+       [14] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1.SetExistingTaskResult(System.Threading.Tasks.Task`1[TResult], TResult)
+       [15] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [16] void GodotOsmRender.Main+<WaitFrames>d__115.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:1341)
+       [17] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [18] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [19] void Godot.SignalAwaiter.SignalCallback(nint, Godot.NativeInterop.godot_variant**, int, Godot.NativeInterop.godot_bool*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/SignalAwaiter.cs:65)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3608)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<LoadStreamTileAsyncBg>d__159.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:7129)
+       [8] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.ExecutionContextCallback(object)
+       [9] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [10] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [11] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [12] void System.Threading.Tasks.Task.RunContinuations(object)
+       [13] bool System.Threading.Tasks.Task`1.TrySetResult(TResult)
+       [14] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1.SetExistingTaskResult(System.Threading.Tasks.Task`1[TResult], TResult)
+       [15] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [16] void GodotOsmRender.Main+<WaitFrames>d__115.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:1341)
+       [17] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [18] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [19] void Godot.SignalAwaiter.SignalCallback(nint, Godot.NativeInterop.godot_variant**, int, Godot.NativeInterop.godot_bool*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/SignalAwaiter.cs:65)
+[living] авто:139 автоб:0 тролл:0 трамв:0 реч:0 пеш:350 | колеса:1 краны:13 маяки:0
+[stream] OSM тайла (4966,2890): зд:7330 дор:751 верш:2479602 инст:3446 pick:15403, 8632 мс (bg)
+[stream] тайл z13 (4966,2890) готов за 8633 мс (активно: 3/6)
+[stream] старт подгрузки тайла z13 (4966,2889) (очередь: 0, активно: 3/6)
+[stream] стыковка кромок рельефа тайла (4966,2889): 2 гран.
+[power] опор 0 OSM + 0 уличных, пролётов 0
+[dbg] accs: bld=0 roads=0 bar=0 water=0 land=0
+[stream] OSM тайла (4966,2889): зд:0 дор:0 верш:0 инст:0, 385 мс (bg)
+[stream] тайл z13 (4966,2889) готов за 386 мс (активно: 4/6)
+[taxi-metrics] t_city=15.2 ч: заказов 1, принят/доставлено 1/0, просрочено 0, вовремя 0, гладких 0, пробег 0.1 км, 0, тарифы 0.0 ₡, бонусы 0.0 ₡, кошелёк 60.0 ₡
+[taxi-pax] пассажир вышел (3D-модель снята)
+[taxi-pax] пассажир ждёт у точки посадки (заказ №2)
+[taxi-pax] пассажир в кабине (3D) — к адресу
+[taxi-pax] пассажир вышел (3D-модель снята)
+[taxi-pax] пассажир ждёт у точки посадки (заказ №3)
+[taxi-pax] пассажир в кабине (3D) — к адресу
+[taxi-metrics] t_city=15.4 ч: заказов 3, принят/доставлено 3/2, просрочено 0, вовремя 1, гладких 1, пробег 0.4 км, 1, тарифы 10.4 ₡, бонусы 2.3 ₡, кошелёк 72.7 ₡
+[taxi-pax] пассажир вышел (3D-модель снята)
+[taxi-pax] пассажир ждёт у точки посадки (заказ №4)
+[taxi-pax] пассажир в кабине (3D) — к адресу
+[taxi-pax] пассажир вышел (3D-модель снята)
+[taxi-pax] пассажир ждёт у точки посадки (заказ №5)
+[taxi-pax] пассажир в кабине (3D) — к адресу
+[taxi-metrics] t_city=15.6 ч: заказов 5, принят/доставлено 5/4, просрочено 0, вовремя 3, гладких 3, пробег 0.6 км, 3, тарифы 20.8 ₡, бонусы 6.9 ₡, кошелёк 87.7 ₡
+[taxi-pax] пассажир вышел (3D-модель снята)
+[taxi-pax] пассажир ждёт у точки посадки (заказ №6)
+[taxi-pax] пассажир в кабине (3D) — к адресу
+[player] вышли из ТС (F — сесть снова)
+[taxi-metrics] смена закрыта: заказов 6, доставок 5, просрочено 0, вовремя 4/5, гладких 4, тарифы 26.0 ₡, бонусы 9.2 ₡, база 40 ₡, пробег 0.7 км, итого +75.1 ₡
+[player] DEMO: таксист-смена готова, выход
+WARNING: 3 RIDs of type "CanvasItem" were leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2735)
+WARNING: 67 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 18 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
+ERROR: 7 RID allocations of type 'PN18TextServerAdvanced22ShapedTextDataAdvancedE' were leaked at exit.
+ERROR: 1 RID allocations of type 'PN18TextServerAdvanced12FontAdvancedE' were leaked at exit.
+RC=0

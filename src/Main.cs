@@ -6004,6 +6004,37 @@ public partial class Main : Node3D
         Check("Ф17.20: вечерний тариф — ночь 23–05 ×1.5, вечер 19–23 ×1.25, день ×1 (§13.1/§9.1), закрепление при выдаче заказа, дедлайн без надбавки, метки HUD",
             ef1 && ef2 && ef3 ? 1 : 0, 1, 0.1);
 
+        // Ф17.21 (v0.106): таксометр-одометр — счёт пропорционален пробегу,
+        // cap по тарифу, одометр смены, сброс поездки при посадке/высадке
+        var shift21 = new TaxiShift { Active = true };
+        var ord21 = TaxiShiftSim.MakeOrder(1,
+            new Vector2(0, 0), new Vector2(0, 2000), 12.0);   // 2 км, день
+        TaxiShiftSim.Accept(shift21, ord21, 12.0);
+        TaxiShiftSim.ArrivePickup(shift21);
+        float m0 = TaxiShiftSim.DriveMeters(shift21, 0.3f);   // < 0.5 — счёт 0
+        float m1 = TaxiShiftSim.DriveMeters(shift21, 1000f);  // половина пути
+        TaxiShiftSim.DriveMeters(shift21, 1500f);             // переезд после адреса
+        float m2 = TaxiShiftSim.DriveMeters(shift21, 100f);
+        bool tm1 = MathF.Abs(m0) < 1e-4f &&
+                   MathF.Abs(m1 - ord21.Fare * (1000.3f / 2000f)) < 1e-2f &&
+                   MathF.Abs(m2 - ord21.Fare) < 1e-2f &&      // cap = Fare
+                   MathF.Abs(shift21.RideM - 2600.3f) < 1e-3f; // без капа на RideM
+        TaxiShiftSim.ArriveDrop(shift21, 13.0);
+        var ord21b = TaxiShiftSim.MakeOrder(2,
+            new Vector2(0, 0), new Vector2(0, 1000), 12.0);
+        TaxiShiftSim.Accept(shift21, ord21b, 12.5);
+        bool tm2 = shift21.RideM == 0f &&                     // сброс на новой поездке
+                   TaxiShiftSim.MeterFare(ord21b, shift21.RideM) == 0f;
+        var shift21b = new TaxiShift { Active = true };       // до посадки счёт не идёт
+        var ord21c = TaxiShiftSim.MakeOrder(3,
+            new Vector2(0, 0), new Vector2(0, 1000), 12.0);
+        TaxiShiftSim.Accept(shift21b, ord21c, 12.0);
+        TaxiShiftSim.DriveMeters(shift21b, 500f);             // едём к пассажиру
+        bool tm3 = shift21b.OdometerM == 500f &&              // одометр мотает
+                   TaxiShiftSim.MeterFare(shift21b.Current, shift21b.RideM) == 0f;
+        Check("Ф17.21: таксометр-одометр — счёт пропорционален пробегу (0 → Fare×½ → cap Fare), одометр мотает без пассажира, счёт растёт только в поездке, сброс при посадке/высадке",
+            tm1 && tm2 && tm3 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
