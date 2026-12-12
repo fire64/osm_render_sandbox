@@ -1936,6 +1936,7 @@ public partial class Main : Node3D
             _livingCity.StepBusJob(_agent, delta);   // Ф17.17: смена автобусника
             _livingCity.StepCourierJob(_agent, delta);   // Ф17.18: смена курьера
             _livingCity.StepFireJob(_agent, delta);   // Ф17.23: смена пожарного
+            _livingCity.StepMedJob(_agent, delta);   // Ф17.24: смена медика
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -6101,6 +6102,38 @@ public partial class Main : Node3D
                    !FireShiftSim.Accept(new FireShift(), ft3);  // неактивная не берёт
         Check("Ф17.23: пожарный §8.2 — струя 40 с (гидрант ×1.5 §6.6), вне 25 м не тает, «быстро» только с гидрантом, «ущерб» (NPC-экипаж первым), база 70 ₡, неактивная не берёт",
             ff1 && ff2 && ff3 && ff4 && ff5 && ff6 && ff7 ? 1 : 0, 1, 0.1);
+
+        // Ф17.24 (v0.109): смена «медик» — помощь в 10 м / 20 с, «скоро»
+        // ≤ 60 с с принятия вызова, потеря — чужая скорая увезла, база 65 ₡
+        var mshift = new MedShift { Active = true, StartHours = 8.0 };
+        var mc1 = MedShiftSim.MakeCall(1, new Vector3(0, 0, 0), 8.0, 201);
+        bool mm1 = MedShiftSim.Accept(mshift, mc1) &&
+                   !MedShiftSim.Accept(mshift,               // один активный вызов
+                       MedShiftSim.MakeCall(2, new Vector3(9, 0, 0), 8.0)) &&
+                   mshift.Issued == 1;
+        bool mf1 = false;
+        for (int i = 0; i < 25; i++) mf1 |= MedShiftSim.StepAid(mshift, 1f, 8f);
+        var (mpay, mbon, mfast) = MedShiftSim.Stabilize(mshift);
+        bool mm2 = MathF.Abs(mpay - 15f) < 0.01f && mbon > 0f && mfast &&  // помощь ≤ 60 с — «скоро»
+                   mshift.Saved == 1 && MathF.Abs(mshift.PaySum - 15f) < 0.01f;
+        MedShiftSim.Accept(mshift,
+            MedShiftSim.MakeCall(3, new Vector3(50, 0, 0), 8.1, 202));
+        bool mm3 = !MedShiftSim.StepAid(mshift, 5f, 40f) &&  // вне 10 м — помощь не идёт
+                   MedShiftSim.ForfeitNpc(mshift) &&         // чужая скорая увезла
+                   mshift.Lost == 1 &&
+                   !MedShiftSim.ForfeitNpc(mshift);          // повтор — не считается
+        MedShiftSim.Accept(mshift,
+            MedShiftSim.MakeCall(4, new Vector3(0, 0, 0), 8.2, 203));
+        for (int i = 0; i < 61; i++) MedShiftSim.StepAid(mshift, 1f, 40f);  // долго ехали (вне 10 м)
+        bool mf2 = false;
+        for (int i = 0; i < 25; i++) mf2 |= MedShiftSim.StepAid(mshift, 1f, 8f);
+        var (mpay2, mbon2, mfast2) = MedShiftSim.Stabilize(mshift);
+        bool mm4 = !mfast2 && mbon2 == 0f &&                 // помощь после 60 с — без бонуса
+                   MathF.Abs(MedShiftSim.EndShift(mshift) - 65f) < 0.01f &&
+                   !mshift.Active && MedShiftSim.EndShift(mshift) == 0f &&
+                   !MedShiftSim.Accept(new MedShift(), mc1); // неактивная не берёт
+        Check("Ф17.24: медик §8.2 — помощь в 10 м (вне — не идёт), «скоро» ≤60 с +25 %, потеря — чужая скорая первой, база 65 ₡, неактивная не берёт",
+            mm1 && mf1 && mm2 && mm3 && mf2 && mm4 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

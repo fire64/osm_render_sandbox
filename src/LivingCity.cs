@@ -2257,6 +2257,10 @@ public static partial class LivingCity
                     _hintText = _hintText.Length > 0
                         ? _fireHint + "\n" + _hintText
                         : _fireHint;
+                if (_medHint.Length > 0)       // Ф17.24: смена медика поверх
+                    _hintText = _hintText.Length > 0
+                        ? _medHint + "\n" + _hintText
+                        : _medHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -3028,6 +3032,20 @@ public static partial class LivingCity
         private MeshInstance3D _fireMark;
         private string _fireHint = "";
 
+        // Ф17.24 (v0.109, GDD §8.2/§6.6): смена «медик» — выезды со скорой
+        // на Medical-инциденты, помощь в 10 м / 20 с, «спасённые», база 65 ₡
+        private MedShift _medShift = new();
+        private PlayerAgentNode _medAgent;
+        private int _medCallId;
+        private float _medMetricTimer;
+        private bool _medRPrev, _medEPrev, _medXPrev, _medStarted,
+            _medPainted, _medAid;
+        private float _medXCool;   // пауза старт/закрытие (одна рамка)
+        private readonly HashSet<int> _medDone = new();   // инциденты, закрытые игроком
+        private MedCall _medPending;   // предложенный диспетчером 103 вызов
+        private MeshInstance3D _medMark;
+        private string _medHint = "";
+
         /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
         /// StepBusJob). Смена стартует сразу (пешком/ТС §8.2), закрывается
         /// [X]; заказы на телефон, забор посылки и доставка у адреса [E]
@@ -3538,6 +3556,272 @@ public static partial class LivingCity
         private void HideFireMark()
         {
             if (_fireMark != null) _fireMark.Visible = false;
+        }
+
+        // ------------------------------------------------------------------
+        // Ф17.24 (v0.109, GDD §8.2/§6.6): смена «медик» — «выезды со скорой».
+        // Старт [X] (как пожарный), диспетчер 103 отдаёт ближайший Medical-
+        // инцидент города, [R] принять выезд, [E] помощь on/off (10 м, 20 с);
+        // NPC-скорая увезла первой — Lost (не спасён). Белое ТС + синяя
+        // мигалка (§5.8).
+        // ------------------------------------------------------------------
+
+        /// <summary>Шаг смены «медик» (Main зовёт рядом с StepFireJob).
+        /// Демо GOR_MED_DEMO=1 — автостарт, вызовы по курсу ТС, авто-помощь,
+        /// автозакрытие после 3 спасённых.</summary>
+        public void StepMedJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_MED_JOB") == "1";
+            if (!job || agent?.Cam == null) return;
+            _medAgent = agent;
+            float dt = (float)delta;
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_MED_DEMO") == "1";
+
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_medEPrev;
+            _medEPrev = eKey;
+            bool rKey = Input.IsKeyPressed(Key.R);
+            bool rPress = rKey && !_medRPrev;
+            _medRPrev = rKey;
+            bool xKey = Input.IsKeyPressed(Key.X);
+            bool xPress = xKey && !_medXPrev;
+            _medXPrev = xKey;
+            if (demo) ePress = rPress = xPress = false;   // демо: без клавиш
+            _medXCool -= dt;
+
+            var sh = _medShift;
+            bool inCar = agent.InCar && agent.Car != null;
+            Vector2 pos = inCar
+                ? agent.Car.Pos
+                : new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+
+            // закрытие смены: [X], в демо — после 3 спасённых
+            // (автовыход из ТС, как в демо пожарного)
+            if (sh.Active && (xPress || (demo && sh.Saved >= 3)))
+            {
+                float pay = MedShiftSim.EndShift(sh);
+                EconomySim.PlayerWallet += pay;
+                float total = pay + sh.PaySum + sh.BonusSum;
+                ShowToast($"Смена закрыта: итого +{total:0.0} ₡, " +
+                          $"спасено {sh.Saved}, упущено {sh.Lost}");
+                GD.Print($"[med-metrics] смена закрыта: вызовов {sh.Issued}, " +
+                         $"спасено {sh.Saved} (скоро {sh.Fast}), " +
+                         $"увезли чужие {sh.Lost}, оплаты " +
+                         $"{sh.PaySum:0.0} ₡, бонусы {sh.BonusSum:0.0} ₡, " +
+                         $"база {pay:0} ₡ (§8.2), итого +{total:0.0} ₡");
+                if (demo)
+                {
+                    if (_medAgent != null && _medAgent.InCar)
+                        _medAgent.ToggleCar();   // выход из ТС — лог CI чистый
+                    _medAgent.MedDemoQuit = true;
+                }
+                _medAid = false;
+                _medPending = null;
+                HideMedMark();
+                _medHint = "";
+                _medXCool = 0.6f;   // одна рамка — одно действие по [X]
+                return;
+            }
+
+            // старт: автоматически один раз; повторная смена — снова [X]
+            if (!sh.Active && (!_medStarted || (xPress && _medXCool <= 0f)))
+            {
+                _medShift = new MedShift
+                { Active = true, StartHours = _hoursAbs };
+                _medStarted = true;
+                ShowToast("Смена медика: диспетчер 103 отдаёт вызовы — [R] выезд");
+                GD.Print("[med] смена начата (GOR_MED_JOB=1, выезд 15 ₡ " +
+                         "+ бонус «скоро» 25 %, база 65 ₡ §8.2)");
+            }
+            sh = _medShift;
+            if (!sh.Active) return;
+
+            if (inCar && !_medPainted)
+            {
+                agent.PaintMed();   // §5.8: белый кузов + синяя мигалка
+                _medPainted = true;
+            }
+
+            // гонка с NPC-скорыми: нашего пациента увезли чужие → Lost
+            if (sh.Current is { IncidentId: >= 0 } curGone)
+            {
+                var incGone = FindIncident(curGone.IncidentId);
+                if (incGone == null || incGone.Resolved)
+                {
+                    MedShiftSim.ForfeitNpc(sh);
+                    _medDone.Add(curGone.IncidentId);
+                    ShowToast($"Вызов №{curGone.Id} увезли чужие — не спасён");
+                }
+            }
+
+            float dCur = sh.Current != null
+                ? pos.DistanceTo(new Vector2(sh.Current.Pos.X, sh.Current.Pos.Z))
+                : float.MaxValue;
+
+            // демо-приёмка: вызовы по курсу ТС (пациент в 28 м), автоприём
+            if (demo && sh.Current == null && inCar)
+            {
+                var c = MedShiftSim.MakeCall(++_medCallId,
+                    DemoMedPoints(agent.Car), _hoursAbs);
+                MedShiftSim.Accept(sh, c);
+                ShowToast($"Выезд №{c.Id}: диспетчер 103 — пациент впереди");
+            }
+
+            // диспетчер 103: держим один предложенный вызов до решения игрока
+            if (!demo && sh.Current == null)
+            {
+                if (_medPending != null)
+                {
+                    var pin = _medPending.IncidentId >= 0
+                        ? FindIncident(_medPending.IncidentId) : null;
+                    if (pin == null || pin.Resolved)
+                    {
+                        // предложение умерло до приёма — ждать следующего
+                        _medPending = null;
+                    }
+                }
+                if (_medPending == null)
+                {
+                    float bd = float.MaxValue;
+                    EmsSim.Incident best = null;
+                    foreach (var inc in _emsIncidents)
+                    {
+                        if (inc.Kind != EmsSim.IncKind.Medical || inc.Resolved ||
+                            _medDone.Contains(inc.Id)) continue;
+                        float d = new Vector2(inc.Pos.X, inc.Pos.Z)
+                            .DistanceTo(pos);
+                        if (d < bd) { bd = d; best = inc; }
+                    }
+                    if (best != null)
+                        _medPending = MedShiftSim.MakeCall(++_medCallId,
+                            best.Pos, _hoursAbs, best.Id);
+                }
+            }
+
+            // телефон диспетчера 103: принять выезд [R]
+            string phoneLine = _medPending != null && sh.Current == null
+                ? $"[R] ВЫЕЗД №{_medPending.Id} · пациент " +
+                  $"{pos.DistanceTo(new Vector2(_medPending.Pos.X, _medPending.Pos.Z)):F0} м"
+                : "";
+            if (_medPending != null && sh.Current == null && rPress &&
+                MedShiftSim.Accept(sh, _medPending))
+            {
+                ShowToast($"Выезд №{sh.Current.Id} принят — к пациенту " +
+                          $"{pos.DistanceTo(new Vector2(sh.Current.Pos.X, sh.Current.Pos.Z)):F0} м");
+                _medPending = null;
+            }
+
+            // помощь: [E] — вкл/выкл в радиусе 10 м; демо — авто при подходе
+            string medLine = "";
+            if (sh.Current is { } cur)
+            {
+                float dPat = pos.DistanceTo(
+                    new Vector2(cur.Pos.X, cur.Pos.Z));
+                bool inRange = dPat <= MedShiftSim.AidRange;
+                if (ePress && inRange) _medAid = !_medAid;
+                if (demo && inRange) _medAid = true;
+                if (MedShiftSim.StepAid(sh, dt, _medAid ? dPat : 999f))
+                {
+                    var (pay, bonus, fast) = MedShiftSim.Stabilize(sh);
+                    EconomySim.PlayerWallet += pay + bonus;
+                    if (cur.IncidentId >= 0)
+                    {
+                        _medDone.Add(cur.IncidentId);
+                        var inc = FindIncident(cur.IncidentId);
+                        if (inc != null) inc.Resolved = true;   // скорая свободна
+                    }
+                    ShowToast($"Пациент №{cur.Id} спасён: +{pay:0.0} ₡" +
+                              (fast ? $" +бонус {bonus:0.0} ₡ (скоро)" : ""));
+                    _medAid = false;
+                    HideMedMark();
+                }
+                else
+                {
+                    ShowMedMark(cur.Pos);
+                    float pct = Math.Clamp(
+                        sh.AidT / MedShiftSim.AidSec * 100f, 0f, 99f);
+                    medLine = _medAid && inRange
+                        ? $"МЕДИК №{cur.Id} · помощь {pct:F0} %"
+                        : $"МЕДИК №{cur.Id} · пациент {dPat:F0} м" +
+                          (inRange ? " [E] помощь"
+                              : " — подъехать ближе (10 м)");
+                }
+            }
+            else HideMedMark();
+            _medHint = medLine.Length > 0
+                ? (phoneLine.Length > 0 ? medLine + "\n" + phoneLine : medLine)
+                : phoneLine;
+
+            // демо: газ к пациенту / тормоз у точки помощи (ведёт PlayerAgent);
+            // страховка: пациент вне досягаемости (перелетели на скорости
+            // или встали в затор/недотормозили) — переносим вызов на 8 м
+            // по курсу ТС (демо-точки синтетические, живая игра не трогается)
+            if (demo && sh.Current is { IncidentId: < 0 } &&
+                dCur > MedShiftSim.AidRange + 1f &&
+                (dCur > 50f || MathF.Abs(agent.Car.Speed) < 0.6f))
+                sh.Current.Pos = DemoMedPoints(agent.Car);
+            agent.MedDemoDrive = demo && inCar &&
+                (sh.Current == null || dCur > 8f);
+            agent.MedDemoBrake = demo && inCar && sh.Current != null &&
+                dCur <= 8f && MathF.Abs(agent.Car.Speed) > 0.3f;
+
+            // метрики смены (GOR_MED_METRICS=1, раз в 10 с)
+            _medMetricTimer += dt;
+            if (_medMetricTimer >= 10f)
+            {
+                _medMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_MED_METRICS") == "1")
+                    GD.Print($"[med-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"вызовов {sh.Issued}, спасено {sh.Saved} " +
+                             $"(скоро {sh.Fast}), увезли чужие {sh.Lost}, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
+                             $"до пациента {dCur:F0} м, " +
+                             $"помощь {sh.AidT:F0}/{MedShiftSim.AidSec:F0} с");
+            }
+        }
+
+        /// <summary>Демо-приёмка: пациент по курсу ТС в 24 м — автопрогон
+        /// доезжает по прямой и оказывает помощь (в 10 м).</summary>
+        private Vector3 DemoMedPoints(PlayerCar car)
+        {
+            var f = car.ForwardXZ();
+            var p2 = car.Pos + f * 24f;
+            float gy = _medAgent?.GroundAt?.Invoke(p2.X, p2.Y) ?? 0f;
+            return new Vector3(p2.X, gy, p2.Y);
+        }
+
+        /// <summary>Луч-маркер вызова (синий — диспетчер 103).</summary>
+        private void ShowMedMark(Vector3 p)
+        {
+            if (_medMark == null)
+            {
+                _medMark = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh
+                    { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 14f },
+                };
+                var m = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.3f, 0.5f, 1f, 0.65f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                m.EmissionEnabled = true;
+                m.Emission = new Color(0.25f, 0.45f, 1f);
+                m.EmissionEnergyMultiplier = 1.8f;
+                _medMark.MaterialOverride = m;
+                AddChild(_medMark);
+            }
+            _medMark.Position = new Vector3(p.X, p.Y + 7f, p.Z);
+            _medMark.Visible = true;
+        }
+
+        private void HideMedMark()
+        {
+            if (_medMark != null) _medMark.Visible = false;
         }
 
         /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир

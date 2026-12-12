@@ -406,6 +406,12 @@ public partial class PlayerAgentNode : Node3D
     public bool FireDemoBrake;
     public bool FireDemoQuit;
 
+    // Ф17.24: демо-смена медика — «газ»/«тормоз» и выход ведёт
+    // LivingCity.StepMedJob (газ — к пациенту, тормоз — у точки помощи)
+    public bool MedDemoDrive;
+    public bool MedDemoBrake;
+    public bool MedDemoQuit;
+
     /// <summary>Скорость для HUD: км/ч (в ТС — машины, пешком — своя камера).</summary>
     public float SpeedKmh =>
         InCar ? MathF.Abs(Car?.Speed ?? 0f) * 3.6f : (Cam?.Speed ?? 0f) * 3.6f;
@@ -699,6 +705,21 @@ public partial class PlayerAgentNode : Node3D
         Car.Root?.AddChild(beacon);
     }
 
+    /// <summary>Ф17.24 (§5.8): белый кузов скорой + синяя мигалка.</summary>
+    public void PaintMed()
+    {
+        if (_carBody == null) return;
+        _carBody.MaterialOverride = MakeMat(new Color(0.93f, 0.94f, 0.96f));
+        var beacon = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(0.34f, 0.14f, 0.20f) },
+            Position = new Vector3(0f, 1.45f, -0.1f),
+        };
+        beacon.MaterialOverride = MakeMat(new Color(0.3f, 0.5f, 1f),
+            new Color(0.25f, 0.45f, 1f));
+        Car.Root?.AddChild(beacon);
+    }
+
     private static StandardMaterial3D MakeMat(Color albedo, Color? emission = null)
     {
         var m = new StandardMaterial3D { AlbedoColor = albedo };
@@ -736,6 +757,7 @@ public partial class PlayerAgentNode : Node3D
                  hand = Input.IsKeyPressed(Key.Space);
             if (_demoDriveW) { w = true; s = a = d = hand = false; }
             if (FireDemoBrake) { w = false; s = true; a = d = hand = false; }
+            if (MedDemoBrake) { w = false; s = true; a = d = hand = false; }
             if (!blocked)
                 Car.Step(dt, Grid, GroundAt, w, s, a, d, hand);
             else
@@ -863,6 +885,7 @@ public partial class PlayerAgentNode : Node3D
     private double _demoT = -1;
     private bool _demoDriveW;
     private double _fireQuitT = -1;   // Ф17.23: момент закрытия смены пожарного
+    private double _medQuitT = -1;   // Ф17.24: момент закрытия смены медика
     private readonly HashSet<string> _demoDone = new();
 
     private void DemoStep(double delta)
@@ -960,6 +983,23 @@ public partial class PlayerAgentNode : Node3D
                 if (t >= _fireQuitT + 1.5)
                 {
                     GD.Print("[player] DEMO: смена пожарного закрыта, выход");
+                    GetTree().Quit();
+                }
+            }
+            return;
+        }
+        // Ф17.24: медик-демо (GOR_MED_DEMO=1) — газ/тормоз ведёт
+        // LivingCity (MedDemoDrive — к пациенту, MedDemoBrake — у точки
+        // помощи); закрытие смены и выход из ТС — тоже LivingCity
+        if (System.Environment.GetEnvironmentVariable("GOR_MED_DEMO") == "1")
+        {
+            _demoDriveW = InCar && MedDemoDrive;
+            if (MedDemoQuit)
+            {
+                if (_medQuitT < 0) _medQuitT = t;
+                if (t >= _medQuitT + 1.5)
+                {
+                    GD.Print("[player] DEMO: смена медика закрыта, выход");
                     GetTree().Quit();
                 }
             }
