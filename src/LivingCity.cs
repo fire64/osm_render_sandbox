@@ -1110,6 +1110,9 @@ public static partial class LivingCity
             // Ф17.8 (v0.93): реестр интераблов §7.1 — из рендер-тегов + остановки ОТ
             _interactables.Clear();
             foreach (var it in OsmMeshBuilder.Interactables) _interactables.Add(it);
+            // Ф17.23: гидранты города (§6.6) — бонус струи пожарного ×1.5
+            _fireHydrants.Clear();
+            if (res.FireHydrants != null) _fireHydrants.AddRange(res.FireHydrants);
             var ptPaths = new List<TrafficPath>();
             if (PublicTransit.Enabled && res.Transit?.Routes is { Count: > 0 })
             {
@@ -2250,6 +2253,10 @@ public static partial class LivingCity
                     _hintText = _hintText.Length > 0
                         ? _courierHint + "\n" + _hintText
                         : _courierHint;
+                if (_fireHint.Length > 0)      // Ф17.23: смена пожарного поверх
+                    _hintText = _hintText.Length > 0
+                        ? _fireHint + "\n" + _hintText
+                        : _fireHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -3006,6 +3013,21 @@ public static partial class LivingCity
         private float _courierPuY, _courierDrY;   // высоты точек (узлы/рельеф)
         private string _courierHint = "";
 
+        // Ф17.23 (v0.108, GDD §8.2/§6.6): смена «пожарный» — пожары города,
+        // струя 25 м, гидрант ×1.5, оценка «потушено/ущерб», база 70 ₡
+        private FireShift _fireShift = new();
+        private PlayerAgentNode _fireAgent;
+        private int _fireTaskId;
+        private float _fireMetricTimer;
+        private bool _fireRPrev, _fireEPrev, _fireXPrev, _fireStarted,
+            _firePainted, _fireJet;
+        private float _fireXCool;   // пауза старт/закрытие (одна рамка)
+        private readonly List<Vector3> _fireHydrants = new();   // §6.6 (Result.FireHydrants)
+        private readonly HashSet<int> _fireDone = new();   // инциденты, закрытые игроком
+        private FireTask _firePending;   // предложенный диспетчером 01 выезд
+        private MeshInstance3D _fireMark;
+        private string _fireHint = "";
+
         /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
         /// StepBusJob). Смена стартует сразу (пешком/ТС §8.2), закрывается
         /// [X]; заказы на телефон, забор посылки и доставка у адреса [E]
@@ -3229,6 +3251,293 @@ public static partial class LivingCity
             _courierPuY = _courierAgent?.GroundAt?.Invoke(pu.X, pu.Y) ?? 0f;
             _courierDrY = _courierAgent?.GroundAt?.Invoke(dr.X, dr.Y) ?? 0f;
             return (pu, dr);
+        }
+
+        // ------------------------------------------------------------------
+        // Ф17.23 (v0.108, GDD §8.2/§6.6): смена «пожарный» — «смена на
+        // части: пожары города». Старт [X] (как курьер), диспетчер 01
+        // отдаёт ближайший активный пожар города, [R] принять выезд,
+        // [E] струя on/off (25 м, гидрант < 60 м — ×1.5 §6.6); NPC-экипаж
+        // потушил первым — «ущерб» (Missed). Красное ТС + мигалка (§5.8).
+        // ------------------------------------------------------------------
+
+        /// <summary>Шаг смены «пожарный» (Main зовёт рядом с
+        /// StepCourierJob). Демо GOR_FIRE_DEMO=1 — автостарт, пожары по
+        /// курсу ТС (гидрант 30 м), авто-струя, автозакрытие после 3.</summary>
+        public void StepFireJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_FIRE_JOB") == "1";
+            if (!job || agent?.Cam == null) return;
+            _fireAgent = agent;
+            float dt = (float)delta;
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_FIRE_DEMO") == "1";
+
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_fireEPrev;
+            _fireEPrev = eKey;
+            bool rKey = Input.IsKeyPressed(Key.R);
+            bool rPress = rKey && !_fireRPrev;
+            _fireRPrev = rKey;
+            bool xKey = Input.IsKeyPressed(Key.X);
+            bool xPress = xKey && !_fireXPrev;
+            _fireXPrev = xKey;
+            if (demo) ePress = rPress = xPress = false;   // демо: без клавиш
+            _fireXCool -= dt;
+
+            var sh = _fireShift;
+            bool inCar = agent.InCar && agent.Car != null;
+            Vector2 pos = inCar
+                ? agent.Car.Pos
+                : new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+
+            // закрытие смены: [X], в демо — после 3 потушенных
+            // (автовыход из ТС, как в демо курьера)
+            if (sh.Active && (xPress || (demo && sh.Extinguished >= 3)))
+            {
+                float pay = FireShiftSim.EndShift(sh);
+                EconomySim.PlayerWallet += pay;
+                float total = pay + sh.PaySum + sh.BonusSum;
+                ShowToast($"Смена закрыта: итого +{total:0.0} ₡, " +
+                          $"пожаров {sh.Extinguished}, ущерб {sh.Missed}");
+                GD.Print($"[fire-metrics] смена закрыта: пожаров {sh.Issued}, " +
+                         $"потушено {sh.Extinguished} (быстро {sh.Fast}), " +
+                         $"ущерб — тушили чужие {sh.Missed}, оплаты " +
+                         $"{sh.PaySum:0.0} ₡, бонусы {sh.BonusSum:0.0} ₡, " +
+                         $"база {pay:0} ₡ (§8.2), итого +{total:0.0} ₡");
+                if (demo)
+                {
+                    if (_fireAgent != null && _fireAgent.InCar)
+                        _fireAgent.ToggleCar();   // выход из ТС — лог CI чистый
+                    _fireAgent.FireDemoQuit = true;
+                }
+                _fireJet = false;
+                _firePending = null;
+                HideFireMark();
+                _fireHint = "";
+                _fireXCool = 0.6f;   // одна рамка — одно действие по [X]
+                return;
+            }
+
+            // старт: автоматически один раз; повторная смена — снова [X]
+            if (!sh.Active && (!_fireStarted || (xPress && _fireXCool <= 0f)))
+            {
+                _fireShift = new FireShift
+                { Active = true, StartHours = _hoursAbs };
+                _fireStarted = true;
+                ShowToast("Смена пожарного: диспетчер 01 отдаёт пожары — [R] выезд");
+                GD.Print("[fire] смена начата (GOR_FIRE_JOB=1, пожар 15 ₡ " +
+                         "+ бонус «быстро» 25 %, база 70 ₡ §8.2)");
+            }
+            sh = _fireShift;
+            if (!sh.Active) return;
+
+            if (inCar && !_firePainted)
+            {
+                agent.PaintFire();   // §5.8: красный кузов + мигалка
+                _firePainted = true;
+            }
+
+            // гонка с NPC-экипажами: наш пожар тушили чужие — «ущерб»
+            if (sh.Current is { IncidentId: >= 0 } curGone)
+            {
+                var incGone = FindIncident(curGone.IncidentId);
+                if (incGone == null || incGone.Resolved)
+                {
+                    FireShiftSim.ForfeitNpc(sh);
+                    _fireDone.Add(curGone.IncidentId);
+                    ShowToast($"Пожар №{curGone.Id} потушен чужим экипажем — ущерб");
+                }
+            }
+
+            float dCur = sh.Current != null
+                ? pos.DistanceTo(new Vector2(sh.Current.Pos.X, sh.Current.Pos.Z))
+                : float.MaxValue;
+
+            // демо-приёмка: пожары по курсу ТС (гидрант в 30 м — «быстро»),
+            // автоприём без клавиш
+            if (demo && sh.Current == null && inCar)
+            {
+                var t = FireShiftSim.MakeTask(++_fireTaskId,
+                    DemoFirePoints(agent.Car), _hoursAbs, 30f);
+                FireShiftSim.Accept(sh, t);
+                ShowToast($"Выезд №{t.Id}: диспетчер 01 — пожар впереди");
+            }
+
+            // диспетчер 01: держим один предложенный выезд до решения игрока
+            if (!demo && sh.Current == null)
+            {
+                if (_firePending != null)
+                {
+                    var pin = _firePending.IncidentId >= 0
+                        ? FindIncident(_firePending.IncidentId) : null;
+                    if (pin == null || pin.Resolved)
+                    {
+                        // предложение умерло до приёма — ждать следующего
+                        _firePending = null;
+                    }
+                }
+                if (_firePending == null)
+                {
+                    float bd = float.MaxValue;
+                    EmsSim.Incident best = null;
+                    foreach (var inc in _emsIncidents)
+                    {
+                        if (inc.Kind != EmsSim.IncKind.Fire || inc.Resolved ||
+                            _fireDone.Contains(inc.Id)) continue;
+                        float d = new Vector2(inc.Pos.X, inc.Pos.Z)
+                            .DistanceTo(pos);
+                        if (d < bd) { bd = d; best = inc; }
+                    }
+                    if (best != null)
+                        _firePending = FireShiftSim.MakeTask(++_fireTaskId,
+                            best.Pos, _hoursAbs, HydrantDistAt(best.Pos),
+                            best.Id);
+                }
+            }
+
+            // телефон диспетчера 01: принять выезд [R]
+            string phoneLine = _firePending != null && sh.Current == null
+                ? $"[R] ВЫЕЗД №{_firePending.Id} · пожар " +
+                  $"{pos.DistanceTo(new Vector2(_firePending.Pos.X, _firePending.Pos.Z)):F0} м" +
+                  (_firePending.HydrantDist < FireShiftSim.HydrantNear
+                      ? " · гидрант рядом ×1.5"
+                      : "")
+                : "";
+            if (_firePending != null && sh.Current == null && rPress &&
+                FireShiftSim.Accept(sh, _firePending))
+            {
+                ShowToast($"Выезд №{sh.Current.Id} принят — к пожару " +
+                          $"{pos.DistanceTo(new Vector2(sh.Current.Pos.X, sh.Current.Pos.Z)):F0} м");
+                _firePending = null;
+            }
+
+            // струя: [E] — вкл/выкл в радиусе 25 м; демо — авто при подходе
+            string fireLine = "";
+            if (sh.Current is { } cur)
+            {
+                float dFire = pos.DistanceTo(
+                    new Vector2(cur.Pos.X, cur.Pos.Z));
+                bool inRange = dFire <= FireShiftSim.JetRange;
+                if (ePress && inRange) _fireJet = !_fireJet;
+                if (demo && inRange) _fireJet = true;
+                if (FireShiftSim.StepJet(sh, dt, _fireJet ? dFire : 999f))
+                {
+                    var (pay, bonus, fast) = FireShiftSim.Extinguish(sh);
+                    EconomySim.PlayerWallet += pay + bonus;
+                    if (cur.IncidentId >= 0)
+                    {
+                        _fireDone.Add(cur.IncidentId);
+                        var inc = FindIncident(cur.IncidentId);
+                        if (inc != null) inc.Resolved = true;   // экипажи свободны
+                    }
+                    ShowToast($"Пожар №{cur.Id} потушен: +{pay:0.0} ₡" +
+                              (fast ? $" +бонус {bonus:0.0} ₡ (быстро)" : ""));
+                    _fireJet = false;
+                    HideFireMark();
+                }
+                else
+                {
+                    ShowFireMark(cur.Pos);
+                    float pct = Math.Clamp(
+                        sh.StreamT / FireShiftSim.ExtinguishSec * 100f, 0f, 99f);
+                    fireLine = _fireJet && inRange
+                        ? $"ПОЖАРНЫЙ №{cur.Id} · струя {pct:F0} %" +
+                          (cur.HydrantDist < FireShiftSim.HydrantNear
+                              ? " · гидрант ×1.5" : "")
+                        : $"ПОЖАРНЫЙ №{cur.Id} · пожар {dFire:F0} м" +
+                          (inRange ? " [E] струя"
+                              : " — подъехать ближе (25 м)");
+                }
+            }
+            else HideFireMark();
+            _fireHint = fireLine.Length > 0
+                ? (phoneLine.Length > 0 ? fireLine + "\n" + phoneLine : fireLine)
+                : phoneLine;
+
+            // демо: газ к пожару / тормоз у точки струи (ведёт PlayerAgent)
+            agent.FireDemoDrive = demo && inCar &&
+                (sh.Current == null || dCur > 20f);
+            agent.FireDemoBrake = demo && inCar && sh.Current != null &&
+                dCur <= 20f && MathF.Abs(agent.Car.Speed) > 0.3f;
+
+            // метрики смены (GOR_FIRE_METRICS=1, раз в 10 с)
+            _fireMetricTimer += dt;
+            if (_fireMetricTimer >= 10f)
+            {
+                _fireMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_FIRE_METRICS") == "1")
+                    GD.Print($"[fire-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"пожаров {sh.Issued}, потушено {sh.Extinguished} " +
+                             $"(быстро {sh.Fast}), ущерб {sh.Missed}, гидрантов " +
+                             $"в городе {_fireHydrants.Count}, кошелёк " +
+                             $"{EconomySim.PlayerWallet:0.0} ₡");
+            }
+        }
+
+        /// <summary>Инцидент по Id (гонка «игрок против NPC-экипажей»).</summary>
+        private EmsSim.Incident FindIncident(int id)
+        {
+            foreach (var i in _emsIncidents)
+                if (i.Id == id) return i;
+            return null;
+        }
+
+        /// <summary>Расстояние до ближайшего гидранта (§6.6: < 60 м —
+        /// струя ×1.5); без гидрантов рядом — 999 (без бонуса).</summary>
+        private float HydrantDistAt(Vector3 p)
+        {
+            float bd = 999f;
+            Vector2 p2 = new(p.X, p.Z);
+            foreach (var h in _fireHydrants)
+            {
+                float d = new Vector2(h.X, h.Z).DistanceTo(p2);
+                if (d < bd) bd = d;
+            }
+            return bd;
+        }
+
+        /// <summary>Демо-приёмка: пожар по курсу ТС — автопрогон доезжает
+        /// по прямой и тушит струёй (гидрант условно в 30 м).</summary>
+        private Vector3 DemoFirePoints(PlayerCar car)
+        {
+            var f = car.ForwardXZ();
+            var p2 = car.Pos + f * 32f;
+            float gy = _fireAgent?.GroundAt?.Invoke(p2.X, p2.Y) ?? 0f;
+            return new Vector3(p2.X, gy, p2.Y);
+        }
+
+        /// <summary>Луч-маркер пожара (красный — диспетчер 01).</summary>
+        private void ShowFireMark(Vector3 p)
+        {
+            if (_fireMark == null)
+            {
+                _fireMark = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh
+                    { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 14f },
+                };
+                var m = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(1f, 0.25f, 0.2f, 0.65f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                m.EmissionEnabled = true;
+                m.Emission = new Color(1f, 0.2f, 0.15f);
+                m.EmissionEnergyMultiplier = 1.8f;
+                _fireMark.MaterialOverride = m;
+                AddChild(_fireMark);
+            }
+            _fireMark.Position = new Vector3(p.X, p.Y + 7f, p.Z);
+            _fireMark.Visible = true;
+        }
+
+        private void HideFireMark()
+        {
+            if (_fireMark != null) _fireMark.Visible = false;
         }
 
         /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир

@@ -29,6 +29,13 @@
 
 2. **Переменные окружения**: `source /home/z/my-project/scripts/env.sh`
    (задаёт `DOTNET_ROOT`, `GODOT_BIN`, пути к токенам/кэшу).
+   Если `scripts/env.sh` потерян (workspace вне git) — минимум вручную:
+   `export GOR_TOKENS_FILE=/home/z/my-project/secrets/mapbox_tokens.json`
+   (без него CI-прогон падает «Не найден файл токенов Mapbox»), плюс
+   `DOTNET_ROOT`/`GODOT_BIN` из карты путей выше. CI смен (llvmpipe
+   ~×6 медленнее игрового времени после рецикла 2026-12-13): гонять с
+   `GOR_GRASS=0 GOR_SHADOWS=0 GOR_NO_LABELS=1 GOR_MIPMAPS=0 GOR_STREAM=0`,
+   окно Xvfb 1280x720, таймаут ≥ 1200 с.
 
 3. **Godot и .NET** лежат в `/home/z/my-project/tools/` и перезапуск песочницы переживают.
    Если пропали — переустановка:

@@ -100,6 +100,7 @@ public static class OsmMeshBuilder
         public List<Transform3D> AnimatedWheels = new();
         public List<Transform3D> AnimatedCranes = new();
         public List<Vector3> BeaconTops = new();
+        public List<Vector3> FireHydrants = new(); // Ф17.23: гидранты §6.6 (пожар — струя ×1.5)
         internal RoadSpatialIndex RoadIndex;
         public PublicTransit.TransitData Transit;
         public int RoadLampCount;                 // фонари lit=yes (v0.36)
@@ -10049,6 +10050,9 @@ void fragment() {
         }
         if (tags.GetValueOrDefault("emergency") == "fire_hydrant")
         {
+            // Ф17.23: точка гидранта — диспетчер 01 держит её для бонуса
+            // струи ×1.5 (§6.6) у смены пожарного (FireShiftSim.HydrantNear)
+            res.FireHydrants.Add(new Vector3(x, gy, z));
             // v0.50 (Ф10.6): подземный гидрант → люк «ПГ» в уровне земли
             if (tags.GetValueOrDefault("fire_hydrant:type") == "underground")
             {

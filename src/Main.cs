@@ -1935,6 +1935,7 @@ public partial class Main : Node3D
             _livingCity.StepTaxiJob(_agent, delta);   // Ф17.16: смена таксиста
             _livingCity.StepBusJob(_agent, delta);   // Ф17.17: смена автобусника
             _livingCity.StepCourierJob(_agent, delta);   // Ф17.18: смена курьера
+            _livingCity.StepFireJob(_agent, delta);   // Ф17.23: смена пожарного
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -6061,6 +6062,45 @@ public partial class Main : Node3D
                    RiverTransitSim.SpawnSpacing(23.5) == 0f;
         Check("Ф17.22: речной транспорт v1 §5.6 — пристани (1 на ~600 м, 2…5, равномерно (i+0.5)/n·L), интервал день 20/вечер 15/ночь 0 (§9.1/§13.1), круг и катера на линию по расписанию, spacing = интервал × ход",
             rv1 && rv2 && rv3 && rv4 ? 1 : 0, 1, 0.1);
+
+        // Ф17.23 (v0.108): смена «пожарный» — струя/гидрант §6.6,
+        // оценка «потушено/ущерб», база 70 ₡ §8.2
+        var fshift = new FireShift { Active = true, StartHours = 8.0 };
+        var ft1 = FireShiftSim.MakeTask(1, new Vector3(0, 0, 0), 8.0, 999f, 101);
+        bool ff1 = FireShiftSim.Accept(fshift, ft1) &&
+                   !FireShiftSim.Accept(fshift,
+                       FireShiftSim.MakeTask(2, new Vector3(9, 0, 0), 8.0,
+                           999f, 102));                        // один активный
+        bool jet1 = false;   // 30 с струи без гидранта — ещё не готово
+        for (int i = 0; i < 30; i++) jet1 |= FireShiftSim.StepJet(fshift, 1f, 20f);
+        bool ff2 = !jet1 && MathF.Abs(fshift.StreamT - 30f) < 1e-2f &&
+                   MathF.Abs(fshift.JetWallT - 30f) < 1e-2f;
+        bool jet2 = false;
+        for (int i = 0; i < 10; i++) jet2 |= FireShiftSim.StepJet(fshift, 1f, 20f);
+        var (fpay, fbon, ffast) = FireShiftSim.Extinguish(fshift);
+        bool ff3 = jet2 && MathF.Abs(fpay - 15f) < 0.01f &&
+                   fbon == 0f && !ffast && fshift.Extinguished == 1 &&
+                   fshift.Current == null;              // 40 с > 30 — «не быстро»
+        var ft2 = FireShiftSim.MakeTask(3, new Vector3(50, 0, 0), 8.1, 30f, 102);
+        FireShiftSim.Accept(fshift, ft2);
+        bool ff4 = !FireShiftSim.StepJet(fshift, 5f, 40f) &&   // вне 25 м — не тает
+                   fshift.StreamT == 0f && fshift.JetWallT == 0f;
+        for (int i = 0; i < 27; i++) FireShiftSim.StepJet(fshift, 1f, 20f);
+        var (fpay2, fbon2, ffast2) = FireShiftSim.Extinguish(fshift);
+        bool ff5 = MathF.Abs(fpay2 - 15f) < 0.01f &&           // гидрант ×1.5:
+                   MathF.Abs(fbon2 - 3.75f) < 0.01f && ffast2 && // 27 с ≤ 30 «быстро»
+                   fshift.Fast == 1;
+        var ft3 = FireShiftSim.MakeTask(4, new Vector3(0, 0, 0), 8.2, 999f, 103);
+        FireShiftSim.Accept(fshift, ft3);
+        bool ff6 = FireShiftSim.ForfeitNpc(fshift) &&          // «ущерб» — NPC первым
+                   fshift.Missed == 1 &&
+                   MathF.Abs(fshift.PaySum - 30f) < 0.01f &&
+                   !FireShiftSim.ForfeitNpc(fshift);           // повтор — не считается
+        bool ff7 = MathF.Abs(FireShiftSim.EndShift(fshift) - 70f) < 0.01f &&
+                   !fshift.Active && FireShiftSim.EndShift(fshift) == 0f &&
+                   !FireShiftSim.Accept(new FireShift(), ft3);  // неактивная не берёт
+        Check("Ф17.23: пожарный §8.2 — струя 40 с (гидрант ×1.5 §6.6), вне 25 м не тает, «быстро» только с гидрантом, «ущерб» (NPC-экипаж первым), база 70 ₡, неактивная не берёт",
+            ff1 && ff2 && ff3 && ff4 && ff5 && ff6 && ff7 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

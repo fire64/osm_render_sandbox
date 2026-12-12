@@ -400,6 +400,12 @@ public partial class PlayerAgentNode : Node3D
     /// сим-автобусы (M0 аркада; у игрока в смене коллизии остаются).</summary>
     public bool BusNoCollide;
 
+    // Ф17.23: демо-смена пожарного — «газ»/«тормоз» и выход ведёт
+    // LivingCity.StepFireJob (газ — к пожару, тормоз — у точки струи)
+    public bool FireDemoDrive;
+    public bool FireDemoBrake;
+    public bool FireDemoQuit;
+
     /// <summary>Скорость для HUD: км/ч (в ТС — машины, пешком — своя камера).</summary>
     public float SpeedKmh =>
         InCar ? MathF.Abs(Car?.Speed ?? 0f) * 3.6f : (Cam?.Speed ?? 0f) * 3.6f;
@@ -676,6 +682,23 @@ public partial class PlayerAgentNode : Node3D
         Car.Root?.AddChild(sign);
     }
 
+    /// <summary>Ф17.23 (§5.8): перекраска ТС игрока в пожарную — красный
+    /// кузов + светящаяся мигалка на крыше (мигает в LivingCity, как
+    /// маячки EMS-юнитов).</summary>
+    public void PaintFire()
+    {
+        if (_carBody == null) return;
+        _carBody.MaterialOverride = MakeMat(new Color(0.82f, 0.10f, 0.08f));
+        var beacon = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(0.34f, 0.14f, 0.20f) },
+            Position = new Vector3(0f, 1.45f, -0.1f),
+        };
+        beacon.MaterialOverride = MakeMat(new Color(1f, 0.25f, 0.2f),
+            new Color(1f, 0.15f, 0.12f));
+        Car.Root?.AddChild(beacon);
+    }
+
     private static StandardMaterial3D MakeMat(Color albedo, Color? emission = null)
     {
         var m = new StandardMaterial3D { AlbedoColor = albedo };
@@ -712,6 +735,7 @@ public partial class PlayerAgentNode : Node3D
                  a = Input.IsKeyPressed(Key.A), d = Input.IsKeyPressed(Key.D),
                  hand = Input.IsKeyPressed(Key.Space);
             if (_demoDriveW) { w = true; s = a = d = hand = false; }
+            if (FireDemoBrake) { w = false; s = true; a = d = hand = false; }
             if (!blocked)
                 Car.Step(dt, Grid, GroundAt, w, s, a, d, hand);
             else
@@ -838,6 +862,7 @@ public partial class PlayerAgentNode : Node3D
 
     private double _demoT = -1;
     private bool _demoDriveW;
+    private double _fireQuitT = -1;   // Ф17.23: момент закрытия смены пожарного
     private readonly HashSet<string> _demoDone = new();
 
     private void DemoStep(double delta)
@@ -920,6 +945,23 @@ public partial class PlayerAgentNode : Node3D
             {
                 GD.Print("[player] DEMO: курьер-смена готова, выход");
                 GetTree().Quit();
+            }
+            return;
+        }
+        // Ф17.23: пожарный-демо (GOR_FIRE_DEMO=1) — газ/тормоз ведёт
+        // LivingCity (FireDemoDrive — к пожару, FireDemoBrake — у точки
+        // струи); закрытие смены и выход из ТС — тоже LivingCity
+        if (System.Environment.GetEnvironmentVariable("GOR_FIRE_DEMO") == "1")
+        {
+            _demoDriveW = InCar && FireDemoDrive;
+            if (FireDemoQuit)
+            {
+                if (_fireQuitT < 0) _fireQuitT = t;
+                if (t >= _fireQuitT + 1.5)
+                {
+                    GD.Print("[player] DEMO: смена пожарного закрыта, выход");
+                    GetTree().Quit();
+                }
             }
             return;
         }
