@@ -2421,6 +2421,7 @@ public static partial class LivingCity
         private double _busDoorBoardTimer, _busMetricTimer;
         private Vector3[] _busPathSamples;
         private float[] _busSampleCum;
+        private int _busProjMax;   // монотонная проекция (только вперёд)
         private string _busHint = "";
 
         public void StepPlayerBus(PlayerAgentNode agent, double delta)
@@ -2790,6 +2791,7 @@ public static partial class LivingCity
                     _hoursAbs);
                 if (BusShiftSim.ServeStop(_busShift, 0, _hoursAbs))
                     _busShift.NextStopIdx = 1;   // терминал отправления — сразу
+                _busProjMax = 0;
                 ShowToast("Смена автобусника: веди маршрут по расписанию, " +
                           "[E] — двери на остановке");
                 GD.Print($"[bus] смена начата: остановок {_busShift.Stops.Count}, " +
@@ -2931,18 +2933,22 @@ public static partial class LivingCity
             }
             if (_busShift is not { Active: true })
                 return (false, true, false, false);   // смена закрыта — стой
-            int bi = 0;
+            // монотонная проекция: цель только впереди по маршруту —
+            // иначе на срезе/за терминалом проекция замирает и автобус
+            // уходит за карту (runaway v0.102-wip)
+            int bi = _busProjMax;
             float bdist = float.MaxValue;
-            for (int i = 0; i < _busPathSamples.Length; i++)
+            for (int i = _busProjMax; i < _busPathSamples.Length; i++)
             {
                 float d = new Vector2(_busPathSamples[i].X, _busPathSamples[i].Z)
                     .DistanceTo(bus.Pos);
                 if (d < bdist) { bdist = d; bi = i; }
             }
-            // look-ahead ≥ 3 с пути: при радиусе разворота v/ω ≈ 8 м
-            // (9 м/с, 1.1 рад/с) короткий луч даёт предельный цикл-кружение
-            float ahead = _busSampleCum[bi] +
-                MathF.Max(16f, MathF.Abs(bus.Speed) * 3f);
+            if (bi > _busProjMax) _busProjMax = bi;
+            // look-ahead ≥ 3 с пути (радиус v/ω ≈ 8 м), без wrap за конец
+            float ahead = MathF.Min(
+                _busSampleCum[bi] + MathF.Max(16f, MathF.Abs(bus.Speed) * 3f),
+                path.TotalLen - 1f);
             var tgt = SamplePath(path, ahead, false, out _, 0f);
             var dir = new Vector2(tgt.X, tgt.Z) - bus.Pos;
             if (dir.LengthSquared() < 0.01f) return (false, false, false, false);
