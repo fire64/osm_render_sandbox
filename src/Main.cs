@@ -5977,6 +5977,33 @@ public partial class Main : Node3D
         Check("Ф17.19: пассажир-модель 3D §4.5 — сидящий в кабине (голова ≤ 1.37, правый борт), до 6 стоящих в салоне автобуса, базис «лицом» по −Z",
             pv1 && pv2 && pv3 && pv4 ? 1 : 0, 1, 0.1);
 
+        // Ф17.20 (v0.105): вечерний тариф — §13.1 «ночные смены дороже»,
+        // §9.1 вечерний период; границы 19/23/05, закрепление при выдаче
+        bool ef1 = MathF.Abs(TaxiShiftSim.TariffMult(12.0) - 1f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(18.99) - 1f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(5.0) - 1f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(19.0) - 1.25f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(22.99) - 1.25f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(23.0) - 1.5f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(4.99) - 1.5f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(0.0) - 1.5f) < 1e-4f &&
+                   MathF.Abs(TaxiShiftSim.TariffMult(25.0) - 1.5f) < 1e-4f;  // 25%24=1 — ночь
+        var ordNight = TaxiShiftSim.MakeOrder(1,
+            new Vector2(0, 0), new Vector2(0, 2000), 23.5);   // 2 км ночью
+        var ordDay = TaxiShiftSim.MakeOrder(2,
+            new Vector2(0, 0), new Vector2(0, 2000), 12.0);   // тот же днём
+        bool ef2 = MathF.Abs(ordNight.Fare -
+                     TaxiShiftSim.Fare(2000f) * 1.5f) < 1e-4f &&
+                   MathF.Abs(ordDay.Fare - TaxiShiftSim.Fare(2000f)) < 1e-4f &&
+                   Math.Abs(ordNight.DeadlineHours -
+                            TaxiShiftSim.EstimateHours(2000f) - 23.5 -
+                            5.0 / 60.0) < 1e-6f;             // дедлайн без надбавки
+        bool ef3 = TaxiShiftSim.MultLabel(23.5) == " ×1.5" &&
+                   TaxiShiftSim.MultLabel(20.0) == " ×1.25" &&
+                   TaxiShiftSim.MultLabel(12.0) == "";
+        Check("Ф17.20: вечерний тариф — ночь 23–05 ×1.5, вечер 19–23 ×1.25, день ×1 (§13.1/§9.1), закрепление при выдаче заказа, дедлайн без надбавки, метки HUD",
+            ef1 && ef2 && ef3 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

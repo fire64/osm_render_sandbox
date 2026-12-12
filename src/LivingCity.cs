@@ -2503,7 +2503,8 @@ public static partial class LivingCity
                 }
                 ShowToast("Смена таксиста: заказы придут на телефон [R]");
                 GD.Print("[taxi] смена начата (GOR_TAXI_JOB=1, " +
-                         "тариф 5 ₡ + 2 ₡/км §8.5)");
+                         "тариф 5 ₡ + 2 ₡/км §8.5" +
+                         $"{TaxiShiftSim.MultLabel(_hoursAbs)}" + ")");
             }
             else if (!agent.InCar && _taxiShift.Active)
             {
@@ -2616,9 +2617,13 @@ public static partial class LivingCity
                 }
 
                 taxiLine = cur.State == TaxiRideState.ToPickup
-                    ? $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡ · пассажир {dPu:F0} м" +
+                    ? $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡" +
+                      $"{TaxiShiftSim.MultLabel(_hoursAbs)} · " +
+                      $"пассажир {dPu:F0} м" +
                       (dPu < 12f ? " [E] посадка" : "")
-                    : $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡ · адрес {dDr:F0} м" +
+                    : $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡" +
+                      $"{TaxiShiftSim.MultLabel(_hoursAbs)} · " +
+                      $"адрес {dDr:F0} м" +
                       (dDr < 12f ? " [E] высадка" : "");
                 ShowTaxiMark(cur.State == TaxiRideState.ToPickup
                     ? cur.Pickup : cur.Drop,

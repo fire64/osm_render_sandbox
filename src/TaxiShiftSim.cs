@@ -37,8 +37,29 @@ public static class TaxiShiftSim
     public const float ShiftBase = 40f;   // §8.2: база смены таксиста
     public const float BonusFrac = 0.25f; // бонус «вовремя» = 25 % тарифа
     public const float SmoothTip = 1f;    // чай «гладко» (0 резких торможений)
+    public const float EveningMult = 1.25f; // вечер 19–23 (§9.1 «вечерний»)
+    public const float NightMult = 1.5f;    // ночь 23–05 (§13.1 «ночные смены дороже»)
 
     public static float Fare(float distM) => BaseFare + PerKm * distM / 1000f;
+
+    /// <summary>Ф17.20: мультипликатор тарифа по часам суток — §13.1
+    /// «ночные смены дороже»: вечер 19–23 ×1.25, ночь 23–05 ×1.5 (значения
+    /// — решение v1, в GDD мультипликатор не задан). День 05–19 — без
+    /// надбавки. Закреплено за заказом при выдаче (MakeOrder).</summary>
+    public static float TariffMult(double hours)
+    {
+        double h = ((hours % 24.0) + 24.0) % 24.0;
+        if (h >= 23.0 || h < 5.0) return NightMult;
+        if (h >= 19.0) return EveningMult;
+        return 1f;
+    }
+
+    /// <summary>Метка тарифа для HUD/лога: «×1.25»/«×1.5», днём — пусто.</summary>
+    public static string MultLabel(double hours)
+    {
+        float m = TariffMult(hours);
+        return m > 1f ? $" ×{m:0.##}" : "";
+    }
 
     /// <summary>Оценка времени поездки: городские ~10 м/с с запасом 1.5×
     /// плюс минута на посадку (часы игрового времени).</summary>
@@ -55,7 +76,8 @@ public static class TaxiShiftSim
             Pickup = pickup,
             Drop = drop,
             DistanceM = d,
-            Fare = Fare(d),
+            // Ф17.20: тариф закреплён при выдаче заказа (ночь ×1.5, вечер ×1.25)
+            Fare = Fare(d) * TariffMult(hours),
             // окно: оценка поездки + 5 минут на подъезд к пассажиру
             DeadlineHours = hours + EstimateHours(d) + 5.0 / 60.0,
         };
