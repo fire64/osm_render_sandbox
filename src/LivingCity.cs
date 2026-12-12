@@ -2783,6 +2783,16 @@ public static partial class LivingCity
             if (_busShift is not { Active: true })
             {
                 var line = _busJobLine;
+                // новая смена — только у терминала линии (иначе автобус
+                // «стартует» издалека и автопилот уводит его за карту)
+                var pT = SamplePath(line.Bus.Path, line.StopDists[0],
+                    false, out _, 0f);
+                if (new Vector2(pT.X, pT.Z)
+                    .DistanceTo(new Vector2(agent.Bus.Pos.X, agent.Bus.Pos.Y)) > 60f)
+                {
+                    _busHint = "АВТОБУС · вернись на терминал линии для новой смены";
+                    return;
+                }
                 var posArr = new Vector3[line.StopDists.Length];
                 for (int i = 0; i < line.StopDists.Length; i++)
                     posArr[i] = SamplePath(line.Bus.Path, line.StopDists[i],
@@ -2845,6 +2855,11 @@ public static partial class LivingCity
                         ShowToast($"Маршрут пройден! Зарплата " +
                                   $"+{wage:0.0} ₡ (вовремя " +
                                   $"{sh.PunctualCount}/{sh.Stops.Count})");
+                        // демо-смена завершена: выходим из автобуса —
+                        // автопилот гаснет, лог CI чистый
+                        if (demo && _busAgent != null && _busAgent.InBus)
+                            _busAgent.ToggleBus();
+                        _busHint = "";
                     }
                 }
             }
@@ -2854,8 +2869,10 @@ public static partial class LivingCity
                 float dStop = new Vector2(sp.Pos.X, sp.Pos.Z)
                     .DistanceTo(busPos);
                 // рано — двери по расписанию (окно −30 с); открыть раньше —
-                // остановка не «вовремя» (расписание §9.1)
-                if (dStop < 16f && MathF.Abs(agent.Bus.Speed) < 0.6f &&
+                // остановка не «вовремя» (расписание §9.1). Скорость
+                // докатывания 2.5 м/с (9 км/ч): при крупном dt headless
+                // ползание скачет 1.4-2.3 м/с, порог 0.6 проскакивался
+                if (dStop < 16f && MathF.Abs(agent.Bus.Speed) < 2.5f &&
                     _hoursAbs >= sp.PlannedHours - BusShiftSim.EarlyToleranceHours &&
                     (ePress || demo))
                 {
@@ -2875,7 +2892,7 @@ public static partial class LivingCity
                     .DistanceTo(busPos);
                 double dev = (_hoursAbs - sp2.PlannedHours) * 3600.0;
                 string devS = (dev >= 0 ? "+" : "−") + $"{Math.Abs(dev):F0} c";
-                bool atStop = dStop < 16f && MathF.Abs(agent.Bus.Speed) < 0.6f;
+                bool atStop = dStop < 16f && MathF.Abs(agent.Bus.Speed) < 2.5f;
                 head = $"АВТОБУС · ост. {sh.NextStopIdx + 1}/{sh.Stops.Count} · " +
                        $"{dStop:F0} м · план {FmtClock(sp2.PlannedHours)} " +
                        $"{devS}" +
@@ -2966,10 +2983,18 @@ public static partial class LivingCity
             {
                 var sp = sh.Stops[sh.NextStopIdx].Pos;
                 float dStop = new Vector2(sp.X, sp.Z).DistanceTo(bus.Pos);
-                // расписание 8 м/с: не спринтуем вдали от остановки,
+                // расписание 6.5 м/с: не спринтуем вдали от остановки,
                 // тормозим у неё (22 м) до остановки полностью
                 if (dStop > 250f && MathF.Abs(bus.Speed) > 9f) w = false;
                 if (dStop < 22f && MathF.Abs(bus.Speed) > 0.6f)
+                {
+                    s = true; w = false;
+                }
+                // приехали раньше окна — держим на остановке до плана
+                // (иначе «ползание к цели» увозит с остановки до открытия)
+                if (dStop < 20f && _hoursAbs <
+                    sh.Stops[sh.NextStopIdx].PlannedHours -
+                    BusShiftSim.EarlyToleranceHours)
                 {
                     s = true; w = false;
                 }
