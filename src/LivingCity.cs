@@ -2200,6 +2200,10 @@ public static partial class LivingCity
                     _hintText = _hintText.Length > 0
                         ? _taxiHint + "\n" + _hintText
                         : _taxiHint;
+                if (_busHint.Length > 0)    // Ф17.17: смена автобусника
+                    _hintText = _hintText.Length > 0
+                        ? _busHint + "\n" + _hintText
+                        : _busHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -2407,6 +2411,17 @@ public static partial class LivingCity
         private bool _taxiPainted, _taxiRPrev, _taxiEPrev;
         private MeshInstance3D _taxiMark;
         private string _taxiHint = "";
+
+        // Ф17.17 (v0.102, GDD §8.2/§9.1): смена «водитель автобуса» —
+        // реальный маршрут по расписанию, [E] двери, вовремя на остановках
+        private BusShift _busShift;
+        private BusLine _busJobLine;
+        private PlayerAgentNode _busAgent;
+        private bool _busSpawned, _busEPrev;
+        private double _busDoorBoardTimer, _busMetricTimer;
+        private Vector3[] _busPathSamples;
+        private float[] _busSampleCum;
+        private string _busHint = "";
 
         public void StepPlayerBus(PlayerAgentNode agent, double delta)
         {
@@ -2706,6 +2721,261 @@ public static partial class LivingCity
         private void HideTaxiMark()
         {
             if (_taxiMark != null) _taxiMark.Visible = false;
+        }
+
+        /// <summary>Ф17.17: шаг смены «водитель автобуса» (Main зовёт рядом
+        /// с StepTaxiJob). Спавн автобуса у ближайшего терминала, расписание
+        /// по пути линии (8 м/с + 10 с/остановку), двери [E], оценка
+        /// «вовремя» ±(−30/+60 с), пассажиры платят 2 ₡ в выручку ОТ.</summary>
+        public void StepBusJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_BUS_JOB") == "1";
+            if (!job || agent?.Cam == null || _busLines.Count == 0) return;
+            _busAgent = agent;
+            float dt = (float)delta;
+
+            if (!_busSpawned)
+            {
+                var pp0 = agent.Cam.PedPos;
+                BusLine best = null;
+                float bd = float.MaxValue;
+                foreach (var line in _busLines)
+                {
+                    var p0 = SamplePath(line.Bus.Path, line.StopDists[0],
+                        false, out _, 0f);
+                    float d = new Vector2(p0.X, p0.Z)
+                        .DistanceTo(new Vector2(pp0.X, pp0.Z));
+                    if (d < bd) { bd = d; best = line; }
+                }
+                if (best == null) return;
+                var ps = SamplePath(best.Bus.Path, best.StopDists[0],
+                    false, out var fw, 0f);
+                float yaw = MathF.Atan2(-fw.X, -fw.Z);
+                agent.SpawnBus(new Vector2(ps.X, ps.Z),
+                    yaw * 180f / Mathf.Pi);
+                _busJobLine = best;
+                _busSpawned = true;
+            }
+
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_BUS_DEMO") == "1";
+            bool inBus = agent.InBus && agent.Bus != null;
+            agent.BusAutoInput = demo && inBus && _busJobLine != null
+                ? BusAutopilotInput : null;
+            agent.BusNoCollide = demo;   // автопилот — как сим-автобусы (M0)
+
+            if (!inBus && _busShift is { Active: true } shX)
+            {
+                float wage0 = BusShiftSim.EndShift(shX);
+                EconomySim.PlayerWallet += wage0;
+                GD.Print($"[bus-metrics] смена закрыта (выход из ТС): " +
+                         $"остановок {shX.Served}/{shX.Stops.Count}, вовремя " +
+                         $"{shX.PunctualCount}, пассажиров {shX.Boarded}, " +
+                         $"зарплата {wage0:0.0} ₡ (база 55 + 10×вовремя §8.2)");
+                ShowToast($"Смена закрыта: +{wage0:0.0} ₡, остановок " +
+                          $"{shX.Served}, вовремя {shX.PunctualCount}");
+                _busHint = "";
+            }
+            if (!inBus) return;
+
+            if (_busShift is not { Active: true })
+            {
+                var line = _busJobLine;
+                var posArr = new Vector3[line.StopDists.Length];
+                for (int i = 0; i < line.StopDists.Length; i++)
+                    posArr[i] = SamplePath(line.Bus.Path, line.StopDists[i],
+                        false, out _, 0f);
+                _busShift = BusShiftSim.MakeShift(posArr, line.StopDists,
+                    _hoursAbs);
+                if (BusShiftSim.ServeStop(_busShift, 0, _hoursAbs))
+                    _busShift.NextStopIdx = 1;   // терминал отправления — сразу
+                ShowToast("Смена автобусника: веди маршрут по расписанию, " +
+                          "[E] — двери на остановке");
+                GD.Print($"[bus] смена начата: остановок {_busShift.Stops.Count}, " +
+                          $"отправление {_hoursAbs:F2} ч, план концевой " +
+                          $"{_busShift.Stops[^1].PlannedHours:F2} ч, " +
+                          $"маршрут {line.Bus.Path.TotalLen:F0} м");
+            }
+
+            var sh = _busShift;
+            var busPos = agent.Bus.Pos;
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_busEPrev;
+            _busEPrev = eKey;
+            if (demo) ePress = false;
+
+            if (sh.DoorsOpen)
+            {
+                sh.DoorsTimer -= dt;
+                _busDoorBoardTimer -= dt;
+                if (_busDoorBoardTimer <= 0 && sh.Boarded < 12)
+                {
+                    _busDoorBoardTimer = 3.0;
+                    var (nb, fare) = BusShiftSim.BoardOne(sh);
+                    if (nb > 0)
+                    {
+                        TransitSim.BoardedTotal += nb;
+                        TransitSim.FaresPaid += nb;
+                        TransitSim.FareRevenue += fare;
+                    }
+                }
+                if (sh.DoorsTimer <= 0)
+                {
+                    sh.DoorsOpen = false;
+                    var st = sh.Stops[sh.NextStopIdx];
+                    double late = (st.ActualHours - st.PlannedHours) * 3600.0;
+                    ShowToast(st.Punctual
+                        ? $"Остановка {sh.NextStopIdx + 1}/{sh.Stops.Count}: " +
+                          $"вовремя (+{late:F0} c)"
+                        : $"Остановка {sh.NextStopIdx + 1}/{sh.Stops.Count}: " +
+                          $"опоздал (+{late:F0} c)");
+                    sh.NextStopIdx++;
+                    if (sh.NextStopIdx >= sh.Stops.Count)
+                    {
+                        float wage = BusShiftSim.EndShift(sh);
+                        EconomySim.PlayerWallet += wage;
+                        GD.Print($"[bus-metrics] смена закрыта: остановок " +
+                                 $"{sh.Served}/{sh.Stops.Count}, вовремя " +
+                                 $"{sh.PunctualCount}, пассажиров {sh.Boarded}, " +
+                                 $"зарплата {wage:0.0} ₡ (база 55 + " +
+                                 $"10×вовремя §8.2)");
+                        ShowToast($"Маршрут пройден! Зарплата " +
+                                  $"+{wage:0.0} ₡ (вовремя " +
+                                  $"{sh.PunctualCount}/{sh.Stops.Count})");
+                    }
+                }
+            }
+            else if (sh.NextStopIdx < sh.Stops.Count)
+            {
+                var sp = sh.Stops[sh.NextStopIdx];
+                float dStop = new Vector2(sp.Pos.X, sp.Pos.Z)
+                    .DistanceTo(busPos);
+                // рано — двери по расписанию (окно −30 с); открыть раньше —
+                // остановка не «вовремя» (расписание §9.1)
+                if (dStop < 16f && MathF.Abs(agent.Bus.Speed) < 0.6f &&
+                    _hoursAbs >= sp.PlannedHours - BusShiftSim.EarlyToleranceHours &&
+                    (ePress || demo))
+                {
+                    BusShiftSim.ServeStop(sh, sh.NextStopIdx, _hoursAbs);
+                    sh.DoorsOpen = true;
+                    sh.DoorsTimer = BusShiftSim.DwellSec;
+                    _busDoorBoardTimer = 1.5;
+                }
+            }
+
+            // HUD смены
+            string head;
+            if (sh.NextStopIdx < sh.Stops.Count)
+            {
+                var sp2 = sh.Stops[sh.NextStopIdx];
+                float dStop = new Vector2(sp2.Pos.X, sp2.Pos.Z)
+                    .DistanceTo(busPos);
+                double dev = (_hoursAbs - sp2.PlannedHours) * 3600.0;
+                string devS = (dev >= 0 ? "+" : "−") + $"{Math.Abs(dev):F0} c";
+                bool atStop = dStop < 16f && MathF.Abs(agent.Bus.Speed) < 0.6f;
+                head = $"АВТОБУС · ост. {sh.NextStopIdx + 1}/{sh.Stops.Count} · " +
+                       $"{dStop:F0} м · план {FmtClock(sp2.PlannedHours)} " +
+                       $"{devS}" +
+                       (atStop && _hoursAbs < sp2.PlannedHours - BusShiftSim.EarlyToleranceHours
+                           ? " · рано — жди плана"
+                           : atStop ? " · [E] двери" : "");
+            }
+            else head = "АВТОБУС · маршрут пройден";
+            _busHint = head + (sh.DoorsOpen
+                ? $" · стоянка {sh.DoorsTimer:F0} c, пассажиры {sh.Boarded}"
+                : "");
+
+            // метрики смены (GOR_BUS_METRICS=1, раз в 10 с)
+            _busMetricTimer += dt;
+            if (_busMetricTimer >= 10f)
+            {
+                _busMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_BUS_METRICS") == "1")
+                {
+                    float dNext = sh.NextStopIdx < sh.Stops.Count
+                        ? new Vector2(sh.Stops[sh.NextStopIdx].Pos.X,
+                              sh.Stops[sh.NextStopIdx].Pos.Z)
+                            .DistanceTo(busPos)
+                        : -1f;
+                    GD.Print($"[bus-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"остановок {sh.Served}/{sh.Stops.Count}, вовремя " +
+                             $"{sh.PunctualCount}, пассажиров {sh.Boarded}, " +
+                             $"автобус ({busPos.X:F1},{busPos.Y:F1}) " +
+                             $"v={agent.Bus.Speed:F1} м/с → ост.{sh.NextStopIdx + 1}: " +
+                             $"{dNext:F0} м, кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                }
+            }
+        }
+
+        /// <summary>Автопилот демо (GOR_BUS_DEMO=1): следование по пути
+        /// линии — цель 16 м вперёд, тормоз у следующей остановки, раннее
+        /// прибытие — ожидание окна расписания.</summary>
+        private (bool W, bool S, bool A, bool D) BusAutopilotInput(
+            PlayerBus bus)
+        {
+            if (_busJobLine == null) return (false, false, false, false);
+            var path = _busJobLine.Bus.Path;
+            if (_busPathSamples == null)
+            {
+                int n = Math.Max(8, (int)(path.TotalLen / 8f));
+                _busPathSamples = new Vector3[n];
+                _busSampleCum = new float[n];
+                for (int i = 0; i < n; i++)
+                {
+                    _busSampleCum[i] = i * 8f;
+                    _busPathSamples[i] = SamplePath(path, i * 8f, false,
+                        out _, 0f);
+                }
+            }
+            if (_busShift is not { Active: true })
+                return (false, true, false, false);   // смена закрыта — стой
+            int bi = 0;
+            float bdist = float.MaxValue;
+            for (int i = 0; i < _busPathSamples.Length; i++)
+            {
+                float d = new Vector2(_busPathSamples[i].X, _busPathSamples[i].Z)
+                    .DistanceTo(bus.Pos);
+                if (d < bdist) { bdist = d; bi = i; }
+            }
+            // look-ahead ≥ 3 с пути: при радиусе разворота v/ω ≈ 8 м
+            // (9 м/с, 1.1 рад/с) короткий луч даёт предельный цикл-кружение
+            float ahead = _busSampleCum[bi] +
+                MathF.Max(16f, MathF.Abs(bus.Speed) * 3f);
+            var tgt = SamplePath(path, ahead, false, out _, 0f);
+            var dir = new Vector2(tgt.X, tgt.Z) - bus.Pos;
+            if (dir.LengthSquared() < 0.01f) return (false, false, false, false);
+            dir /= dir.Length();
+            var f = bus.ForwardXZ();
+            // Godot-yaw: +h — влево; dir слева от курса ⇒ fz·dx − fx·dz > 0
+            float cross = f.Y * dir.X - f.X * dir.Y;
+            bool a = cross > 0.08f, dTurn = cross < -0.08f;
+            // в заметном повороте газ сбрасываем — точнее следование дуге;
+            // но поворот только на ходу (PlayerBus) — на малой скорости ползём
+            bool w = MathF.Abs(cross) < 0.25f || MathF.Abs(bus.Speed) < 2f;
+            bool s = false;
+            if (_busShift is { Active: true } sh &&
+                sh.NextStopIdx < sh.Stops.Count)
+            {
+                var sp = sh.Stops[sh.NextStopIdx].Pos;
+                float dStop = new Vector2(sp.X, sp.Z).DistanceTo(bus.Pos);
+                // расписание 8 м/с: не спринтуем вдали от остановки,
+                // тормозим у неё (22 м) до остановки полностью
+                if (dStop > 250f && MathF.Abs(bus.Speed) > 9f) w = false;
+                if (dStop < 22f && MathF.Abs(bus.Speed) > 0.6f)
+                {
+                    s = true; w = false;
+                }
+            }
+            return (w, s, a, dTurn);
+        }
+
+        /// <summary>Игровые часы → HH:MM (расписание на HUD).</summary>
+        private static string FmtClock(double h)
+        {
+            var t = System.TimeSpan.FromHours(h % 24.0);
+            return $"{(int)t.TotalHours:D2}:{t.Minutes:D2}";
         }
 
         private int SpawnVehicles(List<TrafficPath> allPaths, TrafficKind kind,

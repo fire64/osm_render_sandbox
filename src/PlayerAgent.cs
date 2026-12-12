@@ -266,6 +266,95 @@ public sealed class PlayerCar
 }
 
 /// <summary>
+/// ТС игрока — автобус (Ф17.17, GDD §8.2/§9.1): аркадная кинематика
+/// PlayerCar с габаритами и темпом ОТ (14 м/с ≈ 50 км/ч). Настоящая
+/// модель и физика приходят с ассетами пользователя (контракт GDD §12).
+/// </summary>
+public sealed class PlayerBus
+{
+    public Vector2 Pos;      // XZ, мировые метры
+    public float Heading;    // рад (yaw Godot; 0 → вперёд на −Z)
+    public float Speed;      // м/с, +вперёд / −назад
+    public Node3D Root;
+
+    public const float MaxSpeed = 14f;  // 50 км/ч
+    public const float MaxRev = 3f;
+    private const float Accel = 4.5f;
+    private const float Brake = 8f;
+    private const float Drag = 1.8f;
+    public const float WheelR = 0.45f;
+
+    private readonly MeshInstance3D[] _wheels = new MeshInstance3D[4];
+    private float _spin;
+
+    public Vector2 ForwardXZ() => new(-MathF.Sin(Heading), -MathF.Cos(Heading));
+
+    /// <summary>Шаг кинематики: руль (a/d), газ/тормоз (w/s) — без ручника.</summary>
+    public void Step(float dt, CollisionGrid grid, Func<float, float, float> ground,
+        bool w, bool s, bool a, bool d)
+    {
+        float steer = (a ? 1f : 0f) - (d ? 1f : 0f);
+        float frac = Mathf.Clamp(MathF.Abs(Speed) / 10f, 0f, 1f);
+        float turn = 1.1f * (0.4f + 0.6f * frac);
+        if (MathF.Abs(Speed) > 0.05f)
+            Heading += steer * turn * dt * (Speed < 0f ? -1f : 1f);
+
+        float thr = (w ? 1f : 0f) - (s ? 1f : 0f);
+        if (thr > 0)
+            Speed = MathF.Min(Speed + Accel * dt, MaxSpeed);
+        else if (thr < 0)
+        {
+            if (Speed > 0.3f) Speed = MathF.Max(Speed - Brake * dt, 0f);
+            else Speed = MathF.Max(Speed - Accel * 0.6f * dt, -MaxRev);
+        }
+        else
+        {
+            float drop = Drag * dt;
+            Speed = MathF.Abs(Speed) <= drop ? 0f : Speed - MathF.Sign(Speed) * drop;
+        }
+
+        Vector2 from = Pos;
+        Vector2 next = Pos + ForwardXZ() * (Speed * dt);
+        Vector2 resolved = grid != null
+            ? grid.Resolve(from, next, 1.75f, ground(Pos.X, Pos.Y))
+            : next;
+        // «Клин»: Resolve вернул исходную точку при ненулевом шаге —
+        // габарит зажат контуром. После 1 с упора — аркадный «переезд» M0.
+        float want = MathF.Abs(Speed) * dt;
+        if (want > 1e-6f && resolved.DistanceSquaredTo(from) < 1e-6f)
+        {
+            _stuck += dt;
+            if (_stuck > 1.0f)
+            {
+                resolved = from + ForwardXZ() * 2f;
+                _stuck = 0f;
+                Speed *= 0.5f;
+            }
+            else Speed *= 0.9f;
+        }
+        else if (want > 1e-6f) _stuck = 0f;
+        Pos = resolved;
+        _spin += Speed * dt / WheelR;
+        Apply(ground);
+    }
+
+    private float _stuck;
+
+    /// <summary>Синхронизация меша с состоянием.</summary>
+    public void Apply(Func<float, float, float> ground)
+    {
+        if (Root == null) return;
+        Root.Position = new Vector3(Pos.X, ground(Pos.X, Pos.Y), Pos.Y);
+        Root.Rotation = new Vector3(0f, Heading, 0f);
+        for (int i = 0; i < _wheels.Length; i++)
+            if (_wheels[i] != null)
+                _wheels[i].Rotation = new Vector3(_spin, 0f, Mathf.Pi / 2f);
+    }
+
+    public void BindWheel(int i, MeshInstance3D mi) => _wheels[i] = mi;
+}
+
+/// <summary>
 /// Игрок-житель (Ф17.1 M0 v0.86, GDD §3): пешеход с коллизиями по контурам
 /// зданий, камера 1/3-го лица (V) и вход в ТС-плейсхолдер (F). Тело —
 /// честный плейсхолдер-капсула до прихода скелетных моделей (GDD §12.4).
@@ -300,6 +389,16 @@ public partial class PlayerAgentNode : Node3D
     /// <summary>Игрок внутри ТС-плейсхолдера.</summary>
     public bool InCar { get; private set; }
     public PlayerCar Car;
+
+    /// <summary>Ф17.17: автобус смены (спавнит LivingCity у терминала линии)
+    /// и автопилот демо-прогона (рулит по пути линии, GOR_BUS_DEMO=1).</summary>
+    public PlayerBus Bus;
+    public bool InBus { get; private set; }
+    public Func<PlayerBus, (bool W, bool S, bool A, bool D)> BusAutoInput;
+
+    /// <summary>Ф17.17: демо-автопилот едет по осевой без коллизий — как
+    /// сим-автобусы (M0 аркада; у игрока в смене коллизии остаются).</summary>
+    public bool BusNoCollide;
 
     /// <summary>Скорость для HUD: км/ч (в ТС — машины, пешком — своя камера).</summary>
     public float SpeedKmh =>
@@ -381,6 +480,105 @@ public partial class PlayerAgentNode : Node3D
     }
 
     private MeshInstance3D _carBody;   // Ф17.16: перекраска в таксистский жёлтый
+
+    /// <summary>Ф17.17: автобус смены — спавн у терминала линии (LivingCity).</summary>
+    public void SpawnBus(Vector2 pos, float yawDeg)
+    {
+        Bus = new PlayerBus
+        { Pos = pos, Heading = yawDeg * Mathf.Pi / 180f, Speed = 0f };
+        BuildBusMesh();
+        Bus.Apply(GroundAt);
+        GD.Print($"[bus] автобус смены на стоянке ({pos.X:F0},{pos.Y:F0}), " +
+                 $"курс {yawDeg:F0}° — [F] сесть");
+    }
+
+    private void BuildBusMesh()
+    {
+        Bus.Root = new Node3D();
+        AddChild(Bus.Root);
+        var body = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(2.5f, 2.4f, 9.5f) },
+            Position = new Vector3(0f, 1.45f, 0f),
+        };
+        body.MaterialOverride = MakeMat(new Color(0.14f, 0.44f, 0.78f)); // палитра ОТ
+        Bus.Root.AddChild(body);
+        var win = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(2.34f, 0.75f, 8.9f) },
+            Position = new Vector3(0f, 2.15f, 0.1f),
+        };
+        win.MaterialOverride = MakeMat(new Color(0.10f, 0.14f, 0.18f));
+        Bus.Root.AddChild(win);
+        var lights = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(1.9f, 0.14f, 0.06f) },
+            Position = new Vector3(0f, 1.1f, -4.76f),
+        };
+        lights.MaterialOverride = MakeMat(new Color(1f, 0.95f, 0.8f),
+            new Color(0.9f, 0.85f, 0.6f));
+        Bus.Root.AddChild(lights);
+        var tails = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(1.9f, 0.12f, 0.06f) },
+            Position = new Vector3(0f, 1.1f, 4.76f),
+        };
+        tails.MaterialOverride = MakeMat(new Color(0.6f, 0.05f, 0.04f),
+            new Color(0.55f, 0.03f, 0.02f));
+        Bus.Root.AddChild(tails);
+        var wpos = new[]
+        {
+            new Vector3(-1.05f, 0.45f, -3.2f), new Vector3(1.05f, 0.45f, -3.2f),
+            new Vector3(-1.05f, 0.45f, 3.2f),  new Vector3(1.05f, 0.45f, 3.2f),
+        };
+        for (int i = 0; i < 4; i++)
+        {
+            var w = new MeshInstance3D
+            {
+                Mesh = new CylinderMesh
+                { TopRadius = PlayerBus.WheelR, BottomRadius = PlayerBus.WheelR, Height = 0.3f },
+                Position = wpos[i],
+            };
+            w.MaterialOverride = MakeMat(new Color(0.08f, 0.08f, 0.09f));
+            var hub = new MeshInstance3D
+            { Mesh = new BoxMesh { Size = new Vector3(0.3f, 0.12f, 0.12f) } };
+            hub.MaterialOverride = MakeMat(new Color(0.55f, 0.55f, 0.58f));
+            w.AddChild(hub);
+            Bus.Root.AddChild(w);
+            Bus.BindWheel(i, w);
+        }
+    }
+
+    /// <summary>F: сесть/выйти из автобуса смены (у двери, дистанция 6.5 м).</summary>
+    public void ToggleBus()
+    {
+        if (Cam == null || Bus == null) return;
+        if (InBus)
+        {
+            var f = Bus.ForwardXZ();
+            var side = new Vector2(-f.Y, f.X);
+            float gy = GroundAt(Bus.Pos.X, Bus.Pos.Y);
+            Vector2 p = Bus.Pos + side * 3.2f;
+            if (!Grid.Free(p, 0.42f, gy)) p = Bus.Pos - side * 3.2f;
+            if (!Grid.Free(p, 0.42f, gy)) p = Bus.Pos;
+            InBus = false;
+            Cam.StopMotion();
+            Cam.SetPedestrianAt(new Vector3(p.X, gy + 1.7f, p.Y));
+            GD.Print("[bus] вышли из автобуса (F — сесть снова)");
+            return;
+        }
+        var pp = Cam.PedPos;
+        float dist = new Vector2(pp.X, pp.Z).DistanceTo(Bus.Pos);
+        if (dist > 6.5f)
+        {
+            GD.Print($"[bus] до автобуса {dist:F0} м — подойдите ближе (F)");
+            return;
+        }
+        InBus = true;
+        Cam.StopMotion();
+        Cam.ThirdPerson = true;
+        GD.Print("[bus] сели в автобус: WASD — руль/газ, E — двери, F — выйти");
+    }
 
     private void BuildCarMesh()
     {
@@ -516,6 +714,32 @@ public partial class PlayerAgentNode : Node3D
             return;
         }
 
+        if (InBus)
+        {
+            Cam.DriveMode = true;
+            bool w = Input.IsKeyPressed(Key.W), s = Input.IsKeyPressed(Key.S),
+                 a = Input.IsKeyPressed(Key.A), d = Input.IsKeyPressed(Key.D);
+            if (BusAutoInput != null)
+            {
+                var inp = BusAutoInput(Bus);
+                w = inp.W; s = inp.S; a = inp.A; d = inp.D;
+            }
+            if (!blocked)
+                Bus.Step(dt, BusNoCollide ? null : Grid, GroundAt,
+                    w, s, a, d);
+            else
+                Bus.Apply(GroundAt);
+
+            var bf = Bus.ForwardXZ();
+            var bfwd3 = new Vector3(bf.X, 0f, bf.Y);
+            var beye = new Vector3(Bus.Pos.X, GroundAt(Bus.Pos.X, Bus.Pos.Y), Bus.Pos.Y);
+            Cam.GlobalPosition = beye - bfwd3 * 13.5f + Vector3.Up * 5f;
+            Cam.LookAt(beye + bfwd3 * 10f + Vector3.Up * 2.5f, Vector3.Up);
+            Cam.SyncAngles();
+            _body.Visible = false;
+            return;
+        }
+
         Cam.DriveMode = false;
         // Ф17.4 (v0.89): пассажир автобуса — камера в кресле, тело скрыто
         if (InBusRide)
@@ -588,7 +812,8 @@ public partial class PlayerAgentNode : Node3D
 
     /// <summary>Строка режима для HUD-статуса.</summary>
     public string StatusTag() =>
-        InCar ? $"авто {SpeedKmh:F0} км/ч · " : "пешком · ";
+        InBus ? $"автобус {SpeedKmh:F0} км/ч · "
+        : InCar ? $"авто {SpeedKmh:F0} км/ч · " : "пешком · ";
 
     // --- Ф17.1: детерминированная демо-сцена приёмки (GOR_PLAYER_DEMO=1) --
     // Таймлайн (реальные секунды): кадр 1-го лица → 3-е лицо → кадр → у машины →
@@ -612,6 +837,24 @@ public partial class PlayerAgentNode : Node3D
         void Once(string key, double at, Action act)
         {
             if (t >= at && _demoDone.Add(key)) act();
+        }
+
+        // Ф17.17: демо-смена автобусника — к автобусу и внутрь; дальше
+        // рулит автопилот LivingCity (по пути линии), выход — GOR_QUIT_AFTER
+        if (System.Environment.GetEnvironmentVariable("GOR_BUS_DEMO") == "1")
+        {
+            Once("nearbus", 2.5, () =>
+            {
+                if (Bus == null) return;
+                var f = Bus.ForwardXZ();
+                var side = new Vector2(-f.Y, f.X);
+                Cam.SetPedestrianAt(new Vector3(
+                    Bus.Pos.X + side.X * 3.2f,
+                    GroundAt(Bus.Pos.X, Bus.Pos.Y) + 1.7f,
+                    Bus.Pos.Y + side.Y * 3.2f));
+            });
+            Once("busenter", 3.0, () => ToggleBus());
+            return;
         }
 
         Once("shot1", 0.6, () =>

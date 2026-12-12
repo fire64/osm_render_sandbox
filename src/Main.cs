@@ -1930,8 +1930,11 @@ public partial class Main : Node3D
 
         // Ф17.4: игрок-пассажир автобуса (E у остановившегося — сесть/выйти)
         if (_livingCity != null && _agent != null)
-            _livingCity.StepPlayerBus(_agent, delta);
+        {
+            _livingCity.StepPlayerBus(_agent, delta);   // Ф17.4: пассажир ОТ
             _livingCity.StepTaxiJob(_agent, delta);   // Ф17.16: смена таксиста
+            _livingCity.StepBusJob(_agent, delta);   // Ф17.17: смена автобусника
+        }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
             return;
@@ -5865,6 +5868,43 @@ public partial class Main : Node3D
         bool tf5 = !TaxiShiftSim.Accept(shift16c, ord16b, 8.0);
         Check("Ф17.16: просрочка заказа у точки посадки + закрытие смены (база 40 ₡ §8.2, повтор — 0, неактивная не берёт)",
             tf4 && tf5 ? 1 : 0, 1, 0.1);
+
+        // Ф17.17 (v0.102): смена «водитель автобуса» — расписание/оценка
+        var bpos = new Vector3[]
+        { new(0, 0, 0), new(400, 0, 0), new(900, 0, 0) };
+        var bshift = BusShiftSim.MakeShift(bpos,
+            new float[] { 0f, 400f, 900f }, 8.0);
+        // план §9.1 (1 с = 1 игровая минута → ч = с/60): 400 м / 6.5 м/с ≈
+        // 61.5 c → 1.026 ч + стоянка 10 c → 0.167 ч; 900 м → 2.308 + 0.333
+        bool bf1 = Math.Abs(bshift.Stops[1].PlannedHours -
+                    (8.0 + 400.0 / 6.5 / 60.0 + 10.0 / 60.0)) < 0.0005 &&
+                   Math.Abs(bshift.Stops[2].PlannedHours -
+                    (8.0 + 900.0 / 6.5 / 60.0 + 20.0 / 60.0)) < 0.0005 &&
+                   BusShiftSim.ServeStop(bshift, 0, 8.0);   // терминал
+        bshift.NextStopIdx = 1;   // индекс ведёт вызывающий (как LivingCity)
+        bshift.NextStopIdx = 1;   // индекс ведёт вызывающий (как LivingCity)
+        bool bf1b = BusShiftSim.ServeStop(bshift, 1,
+            bshift.Stops[1].PlannedHours + 30.0 / 60.0);   // +30 c — вовремя
+        bshift.NextStopIdx = 2;
+        bshift.NextStopIdx = 2;
+        bool bf2 = BusShiftSim.ServeStop(bshift, 2,
+            bshift.Stops[2].PlannedHours + 90.0 / 60.0) && // +90 c — опоздал
+            !bshift.Stops[2].Punctual && bshift.PunctualCount == 2 &&
+            MathF.Abs(BusShiftSim.EndShift(bshift) - 75f) < 0.01f &&
+            BusShiftSim.EndShift(bshift) == 0f;
+        var bshift2 = BusShiftSim.MakeShift(bpos, new float[] { 0f, 400f, 900f }, 8.0);
+        BusShiftSim.ServeStop(bshift2, 0, 8.0);
+        bshift2.NextStopIdx = 1;
+        bool bf3 = BusShiftSim.ServeStop(bshift2, 1,
+            bshift2.Stops[1].PlannedHours - 20.0 / 60.0) &&  // рано в допуске
+            bshift2.Stops[1].Punctual &&
+            (bshift2.NextStopIdx = 2) == 2 &&
+            BusShiftSim.ServeStop(bshift2, 2,
+                bshift2.Stops[2].PlannedHours - 90.0 / 60.0) && // рано > 30 c —
+            !bshift2.Stops[2].Punctual;   // обслужена, но не «вовремя»
+
+        Check("Ф17.17: расписание §9.1 (путь/8 м/с + 10 с стоянки) — окно «вовремя» −30/+60 с, терминал, раннее прибытие, опоздание, зарплата 55 + 10×вовремя §8.2",
+            bf1 && bf1b && bf2 && bf3 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
