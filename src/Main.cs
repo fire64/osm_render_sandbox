@@ -6035,6 +6035,33 @@ public partial class Main : Node3D
         Check("Ф17.21: таксометр-одометр — счёт пропорционален пробегу (0 → Fare×½ → cap Fare), одометр мотает без пассажира, счёт растёт только в поездке, сброс при посадке/высадке",
             tm1 && tm2 && tm3 ? 1 : 0, 1, 0.1);
 
+        // Ф17.22 (v0.107): речной транспорт v1 — пристани по расписанию
+        bool rv1 = RiverTransitSim.BerthCount(300f) == 2 &&
+                   RiverTransitSim.BerthCount(1200f) == 2 &&
+                   RiverTransitSim.BerthCount(2400f) == 4 &&
+                   RiverTransitSim.BerthCount(5000f) == 5;       // clamp
+        var berths = RiverTransitSim.PlaceBerths(1000f, 2);
+        bool rv2 = berths is { Length: 2 } &&
+                   MathF.Abs(berths[0] - 250f) < 1e-3f &&
+                   MathF.Abs(berths[1] - 750f) < 1e-3f;          // (i+0.5)/n·L
+        bool rv3 = MathF.Abs(RiverTransitSim.IntervalMin(12.0) - 20f) < 1e-4f &&
+                   MathF.Abs(RiverTransitSim.IntervalMin(19.0) - 15f) < 1e-4f &&
+                   MathF.Abs(RiverTransitSim.IntervalMin(22.9) - 15f) < 1e-4f &&
+                   RiverTransitSim.IntervalMin(23.0) == 0f &&
+                   RiverTransitSim.IntervalMin(4.9) == 0f &&
+                   MathF.Abs(RiverTransitSim.IntervalMin(5.0) - 20f) < 1e-4f &&
+                   !RiverTransitSim.ShouldRun(23.5) &&
+                   RiverTransitSim.ShouldRun(12.0);              // §13.1 ночь
+        bool rv4 = MathF.Abs(RiverTransitSim.CycleMinutes(1560f, 3) - 5.25f)
+                       < 1e-3f &&                                // 4.0 + 1.25
+                   RiverTransitSim.BoatsOnLine(12000, 12.0) == 2 &&
+                   RiverTransitSim.BoatsOnLine(12000, 23.5) == 0 &&
+                   MathF.Abs(RiverTransitSim.SpawnSpacing(12.0) - 7800f)
+                       < 1e-3f &&                                // 20·60·6.5
+                   RiverTransitSim.SpawnSpacing(23.5) == 0f;
+        Check("Ф17.22: речной транспорт v1 §5.6 — пристани (1 на ~600 м, 2…5, равномерно (i+0.5)/n·L), интервал день 20/вечер 15/ночь 0 (§9.1/§13.1), круг и катера на линию по расписанию, spacing = интервал × ход",
+            rv1 && rv2 && rv3 && rv4 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

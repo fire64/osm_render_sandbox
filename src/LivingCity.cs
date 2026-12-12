@@ -165,6 +165,15 @@ public static partial class LivingCity
                 {
                     if (kind == TrafficKind.Car && stopNodes is { Count: > 0 })
                         path.SignalDists = ProjectSignals(path, stopNodes);
+                    if (kind == TrafficKind.RiverBoat)
+                    {
+                        // Ф17.22: пристани по расписанию §5.6 — равномерно
+                        // вдоль линии; катер v1 идёт одной стороной (круг
+                        // по встречной — v2)
+                        path.OneWay = true;
+                        path.StopDists = RiverTransitSim.PlaceBerths(
+                            path.TotalLen, RiverTransitSim.BerthCount(path.TotalLen));
+                    }
                     result.Add(path);
                 }
             }
@@ -358,11 +367,23 @@ public static partial class LivingCity
         return bestIdx;
     }
 
-    private static float DistXZSq(Vector3 a, Vector3 b)
-    {
-        float dx = a.X - b.X, dz = a.Z - b.Z;
-        return dx * dx + dz * dz;
-    }
+        private static float DistXZSq(Vector3 a, Vector3 b)
+        {
+            float dx = a.X - b.X, dz = a.Z - b.Z;
+            return dx * dx + dz * dz;
+        }
+
+        /// <summary>Ф17.22: суммарное число пристаней на речных линиях
+        /// (для метрик/selftest; пути с StopDists = пристани).</summary>
+        public static int CountRiverBerths(List<TrafficPath> paths)
+        {
+            int total = 0;
+            if (paths == null) return 0;
+            foreach (var p in paths)
+                if (p is { Kind: TrafficKind.RiverBoat, StopDists: not null })
+                    total += p.StopDists.Length;
+            return total;
+        }
 
     private static TrafficPath CreatePath(TrafficKind kind, Vector3[] points,
         float speedMps, float laneOffset, bool oneWay,
@@ -1067,6 +1088,8 @@ public static partial class LivingCity
         public int TrolleyCount { get; private set; }
         public int TramCount { get; private set; }
         public int BoatCount { get; private set; }
+        public int RiverBerthTotal => _riverBerthsTotal;   // Ф17.22: пристани
+        private int _riverBerthsTotal;
         public int WheelCount => _wheels.Count;
         public int CraneCount => _cranes.Count;
         public int BeaconCount => _beacons.Count;
@@ -1138,8 +1161,10 @@ public static partial class LivingCity
             TramCount = trams;
 
             var boats = SpawnVehicles(res.TrafficPaths, TrafficKind.RiverBoat,
-                EnvInt("GOR_TRAFFIC_BOATS", 16), BoatPalette, night, "traffic_boats");
+                EnvInt("GOR_TRAFFIC_BOATS", 16), BoatPalette, night, "traffic_boats",
+                tod0);
             BoatCount = boats;
+            _riverBerthsTotal = CountRiverBerths(res.TrafficPaths);
 
             // Ф17.4 (v0.89): жёлтые NPC-такси — видимый поток (GDD §5.7, плейсхолдер)
             var taxiPalette = new Color[]
@@ -1590,6 +1615,21 @@ public static partial class LivingCity
             if (dtH <= 0.0) dtH = dt / 60.0;
             _lastCityHours = CityHours;
             _hoursAbs += dtH;
+
+            // Ф17.22: метрики речного ОТ (GOR_RIVER_METRICS=1, раз в 10 с)
+            _riverMetricTimer += dt;
+            if (_riverMetricTimer >= 10f)
+            {
+                _riverMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_RIVER_METRICS") == "1")
+                    GD.Print($"[river-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"катеров {BoatCount}, пристаней {_riverBerthsTotal}, " +
+                             $"dwell {RiverTransitSim.DwellS:0} с, интервал " +
+                             $"{RiverTransitSim.IntervalMin(_hoursAbs):0} мин, " +
+                             $"ходят: {(RiverTransitSim.ShouldRun(_hoursAbs) ?
+                                 "да" : "нет — ночной простой §13.1")}");
+            }
 
             foreach (var r in _residents)
                 PedSim.StepResident(dt, dtH, r, PedNet, _hoursAbs,
@@ -2414,6 +2454,7 @@ public static partial class LivingCity
         private uint _taxiRng = 20261212u;
         private float _taxiPrevSpeed, _taxiHarshCool, _taxiSpawnTimer;
         private double _taxiMetricTimer;
+        private double _riverMetricTimer;   // Ф17.22: метрики речного ОТ
         private bool _taxiPainted, _taxiRPrev, _taxiEPrev;
         private MeshInstance3D _taxiMark;
         private MeshInstance3D _taxiPaxStanding, _taxiPaxSeated;   // Ф17.19: 3D-пассажир такси
@@ -3370,8 +3411,12 @@ public static partial class LivingCity
             {
                 TrafficKind.Car => 48f / MathF.Max(0.4f, EconomySim.TrafficDemand(tod)),
                 TrafficKind.Tram => 110f,
+                // Ф17.22: катера «по расписанию» — spacing = интервал × ход;
+                // ночь (интервал 0) — прогулки не выходят (§13.1)
+                TrafficKind.RiverBoat => RiverTransitSim.SpawnSpacing(tod),
                 _ => 180f,
             };
+            if (avgSpacing <= 0f) return 0;
             int count = Math.Clamp((int)(totalLen / avgSpacing), 1, maxCount);
 
             // Сортируем длинные магистрали первыми для равномерного покрытия.
@@ -3543,7 +3588,9 @@ public static partial class LivingCity
                             if (prevDist < targetStop && st.Dist >= targetStop)
                             {
                                 st.Dist = targetStop;
-                                st.DwellTimer = 6.0f;
+                                // Ф17.22: пристань — стоянка дольше автобусной
+                                st.DwellTimer = st.Path.Kind == TrafficKind.RiverBoat
+                                    ? RiverTransitSim.DwellS : 6.0f;
                                 st.CurSpeed = 0f;
                                 st.NextStopIdx = (st.NextStopIdx + 1) % stops.Length;
                             }

@@ -2398,7 +2398,7 @@ void fragment() {
 
         // --- море по coastline (Ф1.2) ---
         if (coastWays.Count > 0)
-            BuildSea(coastWays, frame, extent, grid, wAcc, res);
+            BuildSea(coastWays, frame, extent, grid, wAcc, res, trafficSegs);
 
         // --- точечные барьеры (Ф1.4): gate/lift_gate/bollard/cycle_barrier/block ---
         var ownerWay = new Dictionary<long, OsmWay>();
@@ -7351,7 +7351,8 @@ void fragment() {
     /// стороны моря; замкнутые кольца — лагуны. Уровень плоский 0.15 м,
     /// между кольцами ступень 2 см против z-fight на общих дугах.</summary>
     private static void BuildSea(List<OsmWay> coastWays, OsmGeoFrame frame,
-        float extent, TerrainData grid, Acc acc, Result res)
+        float extent, TerrainData grid, Acc acc, Result res,
+        List<LivingCity.TrafficSegment> trafficSegs = null)
     {
         var pieces = new List<CoastPiece>();
         foreach (var w in coastWays)
@@ -7418,7 +7419,7 @@ void fragment() {
         foreach (var ring in closedRings)
         {
             if (ring.Count < 3) continue;
-            BuildSeaArea(ring, grid, acc, res);
+            BuildSeaArea(ring, grid, acc, res, trafficSegs);
         }
 
         int ringIdx = 0;
@@ -7448,7 +7449,7 @@ void fragment() {
             }
             ring = DedupeAdjacent(ring);
             if (ring.Count < 3) continue;
-            BuildSeaArea(ring, grid, acc, res, ringIdx++);
+            BuildSeaArea(ring, grid, acc, res, trafficSegs, ringIdx++);
         }
     }
 
@@ -7567,7 +7568,8 @@ void fragment() {
     }
 
     private static void BuildSeaArea(List<P2> ring, TerrainData grid,
-        Acc acc, Result res, int ringIdx = 0)
+        Acc acc, Result res,
+        List<LivingCity.TrafficSegment> trafficSegs = null, int ringIdx = 0)
     {
         if (ring.Count < 3) return;
         // Отбраковка кольца, замкнувшегося ПО СУШЕ (неверно выбранная дуга
@@ -7582,6 +7584,40 @@ void fragment() {
                      $"({land}/{ring.Count} точек выше 1.2 м) — пропущено");
             return;
         }
+
+        // Ф17.22: экскурсионная петля катеров по морю (GDD §5.6 «Ейск!» —
+        // waterway=river в приморском тайле нет). Кольцо, ужатое к
+        // центроиду ×0.9, чтобы остаться в воде; каждая k-я вершина
+        // (≤ ~36 точек), замкнутая; одна сторона (развороты — v2).
+        float mnX = float.MaxValue, mnZ = float.MaxValue,
+              mxX = float.MinValue, mxZ = float.MinValue;
+        double cx = 0, cz = 0;
+        foreach (var v in ring)
+        {
+            float fx = (float)v.X, fz = (float)v.Z;
+            if (fx < mnX) mnX = fx; if (fx > mxX) mxX = fx;
+            if (fz < mnZ) mnZ = fz; if (fz > mxZ) mxZ = fz;
+            cx += fx; cz += fz;
+        }
+        cx /= ring.Count; cz /= ring.Count;
+        float diag = MathF.Sqrt((mxX - mnX) * (mxX - mnX) +
+                                (mxZ - mnZ) * (mxZ - mnZ));
+        if (diag >= 1500f)
+        {
+            int step = Math.Max(1, (int)MathF.Ceiling(ring.Count / 36f));
+            var loop = new List<Vector3>();
+            for (int i = 0; i < ring.Count; i += step)
+            {
+                float x = (float)cx + ((float)ring[i].X - (float)cx) * 0.9f;
+                float z = (float)cz + ((float)ring[i].Z - (float)cz) * 0.9f;
+                loop.Add(new Vector3(x, SeaLevelY + 0.05f, z));
+            }
+            loop.Add(loop[0]);   // замкнуть петлю
+            trafficSegs?.Add(new LivingCity.TrafficSegment(
+                LivingCity.TrafficKind.RiverBoat, loop.ToArray(),
+                RiverTransitSim.SpeedMps, 0f, true));
+        }
+
         float lift = SeaLevelY + ringIdx * 0.02f;
         // v0.30 (Ф9.6): пена у кромки + брёвна-плавник на берегу
         EmitCoastProps(ring, grid, acc, lift);
