@@ -508,7 +508,14 @@ public partial class PlayerAgentNode : Node3D
             Mesh = new BoxMesh { Size = new Vector3(2.34f, 0.75f, 8.9f) },
             Position = new Vector3(0f, 2.15f, 0.1f),
         };
-        win.MaterialOverride = MakeMat(new Color(0.10f, 0.14f, 0.18f));
+        // Ф17.19: окна полупрозрачны — вошедшие пассажиры (§4.5) видны
+        win.MaterialOverride = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.10f, 0.14f, 0.18f, 0.55f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            Roughness = 0.25f,
+            Metallic = 0.1f,
+        };
         Bus.Root.AddChild(win);
         var lights = new MeshInstance3D
         {
@@ -599,7 +606,14 @@ public partial class PlayerAgentNode : Node3D
             Mesh = new BoxMesh { Size = new Vector3(1.6f, 0.5f, 1.9f) },
             Position = new Vector3(0f, 1.12f, 0.25f),
         };
-        cabin.MaterialOverride = MakeMat(new Color(0.12f, 0.14f, 0.16f));
+        // Ф17.19: кабина полупрозрачна — пассажир на сиденье виден (§4.5)
+        cabin.MaterialOverride = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.12f, 0.14f, 0.16f, 0.55f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            Roughness = 0.25f,
+            Metallic = 0.1f,
+        };
         Car.Root.AddChild(cabin);
 
         // Фары/стопы — эмиссия (как фонари v0.53): видно ночью без света.

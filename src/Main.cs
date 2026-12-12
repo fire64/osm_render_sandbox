@@ -5953,6 +5953,30 @@ public partial class Main : Node3D
         Check("Ф17.18: просрочка у отправителя + опоздание без бонуса + закрытие смены (база 35 ₡ §8.2, повтор — 0, неактивная не берёт)",
             cf4 && cf5 && cf6 ? 1 : 0, 1, 0.1);
 
+        // Ф17.19 (v0.104): пассажир-модель 3D — геометрия посадки/салона §4.5
+        bool pv1 = PassengerVis.SeatFitsCabin() &&             // голова ≤ крыши 1.37
+                   PassengerVis.CarSeat.X > 0.3f &&            // правый борт (водитель слева)
+                   PassengerVis.CarSeat.Y > 0f &&
+                   PassengerVis.CarSeat.Z > -0.7f &&
+                   PassengerVis.CarSeat.Z < 1.2f;              // передний ряд кабины
+        bool pv2 = PassengerVis.VisiblePax(9) == 6 &&
+                   PassengerVis.VisiblePax(0) == 0 &&
+                   PassengerVis.VisiblePax(-3) == 0 &&
+                   PassengerVis.BusSlotCount == 6;
+        bool pv3 = true;
+        for (int i = 0; i < PassengerVis.BusSlotCount; i++)
+        {
+            var s = PassengerVis.BusSlot(i);
+            pv3 &= MathF.Abs(s.X) <= 0.8f && s.Y == PassengerVis.BusPaxY &&
+                   s.Z > -4.7f && s.Z < 4.7f;   // внутри кузова 2.5×9.5 м
+        }
+        var fb19 = PassengerVis.FaceBasis(new Vector2(0, -1));  // вперёд −Z → identity
+        bool pv4 = MathF.Abs(fb19.Row0.X - 1f) < 1e-4f &&
+                   MathF.Abs(fb19.Row1.Y - 1f) < 1e-4f &&
+                   MathF.Abs(fb19.Row2.Z - 1f) < 1e-4f;
+        Check("Ф17.19: пассажир-модель 3D §4.5 — сидящий в кабине (голова ≤ 1.37, правый борт), до 6 стоящих в салоне автобуса, базис «лицом» по −Z",
+            pv1 && pv2 && pv3 && pv4 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

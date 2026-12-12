@@ -1,0 +1,277 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+
+=== godot_osm_render :: Этап 2: ландшафт + спутник + OSM-данные (здания/дороги) ===
+Engine: 4.7.2-stable (official)
+Центр: 46.737291N 38.288904E | terrain z13 r0 | спутник z15 | mesh 513 | texture 2048 | hScale 1 | OSM: auto
+[clouds] 9 кучевых облаков
+[3] bbox: N 46.73986, S 46.70974, W 38.27637, E 38.32031
+[1] terrain-тайлы 1/1 за 10 мс
+[2] сетка 513x513, шаг 6.5 м, высоты -6..12 м (16 мс)
+[4] satellite-тайлы 16/16 за 1 мс
+[5] склейка 4x4 тайлов по 256px, пропущено 0 (12 мс)
+[5] текстура 2048x2048 готова
+[6] меш: 263169 вершин, 524288 треугольников (54 мс) [arrays]
+[chk] badVerts=0 badNorms=0 badUvs=0 n=513 surface_aabb=(3352.6848, 17.612955, 3352.6848)
+[dbg] surface_count=1 aabb_pos=(0, -5.721012, 0) aabb_size=(3352.6848, 17.612955, 3352.6848)
+[dedup] корпусов-дублей поверх building:part убрано: путей 23, отношений 0
+[7] OSM: 32732 узлов, 7972 путей, 53 отношений, источник osmapi (из кэша) за 255 мс
+[7] зданий:4383 дорог:974 (footway:489 service:367 residential:58 steps:25 tertiary:18 path:5 pedestrian:4 unclassified:3) водотоков:20 ж-д:56 landuse:230 natural:135 leisure:87 amenity:76 barrier:1857 тегированных узлов:3041
+[bld] nodes 20000/32732 t=3105 мс
+[power] опор 0 OSM + 0 уличных, пролётов 0
+[dbg] accs: bld=1399308 roads=294156 bar=424422 water=3603 land=9981
+[traffic-sim] v1: узлов 13 (сигнальных 2), звеньев 39, запретов манёвров 2, машин 135
+[ems] юниты 5 (полиция 2, скорая 1, пожарная 1, спецназ 0, эвакуатор 1) — розыск 0★: блок-постов 0, деэскалация через 30 с — GOR_EMS_METRICS=1: метрики
+[city-residents] v1: зданий 1003, домохозяйств 122, квартир 2718, жителей 80 (население ~97 тыс), узлов графа 5367, переходов 137, остановок 28, линий ОТ 3, старт CityHours=15.00 (GOR_DAYTIME=—)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3599)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3599)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3599)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3599)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1957)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:3599)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1242)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:744)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:528)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+[living] авто:135 автоб:27 тролл:0 трамв:0 реч:0 пеш:350 | колеса:0 краны:14 маяки:2
+[cam] пешеход вкл (клавиша N/GOR_PED): посадка y=1.9 (глаза 1.7 м над рельефом)
+[player] житель включён: контуров 4205, рёбер 21339; машина (917,368)
+[nilog] notimplemented.txt: 22 записей -> /home/z/my-project/godot_osm_render/screenshots/notimplemented.txt
+[nilog] дубль -> /home/z/my-project/godot_osm_render/notimplemented.txt
+[8] OSM-меши: зданий:4310 дорог:963 вода:40 фонари-lit:777  окна-ряды:15723 ландшафт:202 барьеры:2003 | мультиполигонов:13 мостов:18 тоннелей-пропущено:0 обрезано частичных:52 отброшено:0 разомкнутых колец:0 вода-скипнуто:0 фолбэков-трианг:14 жд:56 аэро:0 парковок:23 море:5 порт:47 ёмк:19 power:9 спец:81 POI:2565 (деревья:963, инвентарь площадок:48) навесы:172 знаки-ограничений:10 (скипнуто:5) лежачих:4 (скипнуто:0) площади:6, вершин OSM-мешей:2131470 | инстансов-пропов:3443 (86 групп) | ПГ-люк:29 такт:11 остр:0 seamark:0 | цоколь:21647 горящих окон:12792 фото-окон:18750 витрин:1720 пена:139 за 5016 мс
+[rooflog] итог: оформлено 2456, плоских с формой 0; детальный журнал: GOR_ROOF_LOG=1
+[9] подписи: place 31 + POI 300 + улиц 32 + адресных 996 + вывесок 240 за 47 мс
+[spawn] точка 46.737291,38.288904 → мир (956.5, 286.1), обратное: 46.737291,38.288904
+[9c] дым труб: эмиттеров 11
+[fly] свободная камера включена: pos=(956.46106, 1.1030326, 286.05334) fwd=(-0, -0, -1)
+[pick] пикер: 12509 объектов, источников 7, размеры: 1399308,294156,2769,9981,424422,158400,372
+[pick] валидация: 12509 записей согласованы с источниками
+[bus] автобус смены на стоянке (690,2811), курс -28° — [F] сесть
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[bus] сели в автобус: WASD — руль/газ, E — двери, F — выйти
+[bus] смена начата: остановок 4, отправление 15.07 ч, план концевой 20.06 ч, маршрут 1758 м
+[bus-metrics] t_city=15.2 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (706.0,2733.9) v=9.0 м/с → ост.2: 337 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=15.4 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (693.1,2644.4) v=10.7 м/с → ост.2: 246 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=15.6 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (682.4,2506.1) v=14.0 м/с → ост.2: 108 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=15.7 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (679.0,2412.4) v=-3.0 м/с → ост.2: 14 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=15.9 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (679.0,2419.1) v=-3.0 м/с → ост.2: 21 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=16.1 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (679.0,2420.9) v=-2.1 м/с → ост.2: 23 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=16.2 ч: остановок 1/4, вовремя 1, пассажиров 0, автобус (679.0,2419.5) v=0.6 м/с → ост.2: 21 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=16.4 ч: остановок 2/4, вовремя 2, пассажиров 0, автобус (678.9,2413.6) v=0.6 м/с → ост.2: 15 м, кошелёк 60.0 ₡
+[bus-pax] пассажиры видны в салоне (3D, до 6)
+[bus-metrics] t_city=16.6 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (678.9,2403.8) v=6.4 м/с → ост.3: 884 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=16.7 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (676.2,2314.5) v=9.0 м/с → ост.3: 795 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=16.9 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (692.9,2226.4) v=9.0 м/с → ост.3: 710 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=17.1 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (684.4,2136.6) v=9.0 м/с → ост.3: 620 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=17.2 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (670.8,2047.5) v=9.0 м/с → ост.3: 530 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=17.4 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (657.1,1958.4) v=9.0 м/с → ост.3: 440 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=17.6 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (643.4,1869.4) v=9.0 м/с → ост.3: 350 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=17.7 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (629.7,1780.3) v=9.0 м/с → ост.3: 259 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=17.9 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (609.7,1649.7) v=14.0 м/с → ост.3: 127 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=18.1 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (591.9,1534.0) v=-1.7 м/с → ост.3: 10 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=18.2 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (593.1,1541.6) v=-0.1 м/с → ост.3: 18 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=18.4 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (593.8,1546.1) v=-2.0 м/с → ост.3: 23 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=18.6 ч: остановок 2/4, вовремя 2, пассажиров 3, автобус (593.6,1544.6) v=0.6 м/с → ост.3: 21 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=18.7 ч: остановок 3/4, вовремя 3, пассажиров 3, автобус (592.8,1539.5) v=0.6 м/с → ост.3: 16 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=18.9 ч: остановок 3/4, вовремя 3, пассажиров 6, автобус (591.9,1533.7) v=1.2 м/с → ост.4: 295 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=19.1 ч: остановок 3/4, вовремя 3, пассажиров 6, автобус (572.8,1437.4) v=14.0 м/с → ост.4: 209 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=19.2 ч: остановок 3/4, вовремя 3, пассажиров 6, автобус (475.8,1337.5) v=14.0 м/с → ост.4: 71 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=19.4 ч: остановок 3/4, вовремя 3, пассажиров 6, автобус (438.7,1306.2) v=-2.8 м/с → ост.4: 22 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=19.6 ч: остановок 3/4, вовремя 3, пассажиров 6, автобус (437.7,1305.5) v=0.5 м/с → ост.4: 21 м, кошелёк 60.0 ₡
+[bus-metrics] t_city=19.7 ч: остановок 4/4, вовремя 4, пассажиров 7, автобус (432.9,1302.1) v=0.6 м/с → ост.4: 15 м, кошелёк 60.0 ₡
+[bus-metrics] смена закрыта: остановок 4/4, вовремя 4, пассажиров 9, зарплата 95.0 ₡ (база 55 + 10×вовремя §8.2)
+[bus] вышли из автобуса (F — сесть снова)
+[ci] GOR_QUIT_AFTER(700 с) — штатный выход
+WARNING: 1 RID of type "CanvasItem" was leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2733)
+WARNING: 58 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 17 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
+ERROR: 3 RID allocations of type 'PN18TextServerAdvanced22ShapedTextDataAdvancedE' were leaked at exit.
+ERROR: 1 RID allocations of type 'PN18TextServerAdvanced12FontAdvancedE' were leaked at exit.
+RC=0

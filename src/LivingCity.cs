@@ -1666,6 +1666,8 @@ public static partial class LivingCity
                     var pos = r.Pos + Vector3.Up * 0.02f;
                     if (r.Phase == ResPhase.Walk)
                         pos.Y += MathF.Abs(MathF.Sin(_time * 6.5f + i)) * 0.035f;
+                    else if (r.Phase == ResPhase.AtStop)   // Ф17.19: «анимация ожидания» §4.5
+                        pos.Y += MathF.Sin(_time * 2f + i) * 0.015f;
                     mm.SetInstanceTransform(r.VisIdx,
                         new Transform3D(BuildVehicleBasis(r.Fwd), pos));
                 }
@@ -2414,6 +2416,8 @@ public static partial class LivingCity
         private double _taxiMetricTimer;
         private bool _taxiPainted, _taxiRPrev, _taxiEPrev;
         private MeshInstance3D _taxiMark;
+        private MeshInstance3D _taxiPaxStanding, _taxiPaxSeated;   // Ф17.19: 3D-пассажир такси
+        private readonly List<MeshInstance3D> _busPax = new();     // Ф17.19: пассажиры в салоне автобуса
         private string _taxiHint = "";
 
         // Ф17.17 (v0.102, GDD §8.2/§9.1): смена «водитель автобуса» —
@@ -2516,6 +2520,7 @@ public static partial class LivingCity
                          $"{_taxiShift.FaresSum:0.0} ₡, бонусы " +
                          $"{_taxiShift.BonusSum:0.0} ₡, база {pay:0} ₡, " +
                          $"итого +{total:0.0} ₡");
+                ClearTaxiPax();
                 HideTaxiMark();
                 _taxiHint = "";
                 return;
@@ -2620,6 +2625,7 @@ public static partial class LivingCity
                     cur.State == TaxiRideState.ToPickup);
             }
             else HideTaxiMark();
+            StepTaxiPax(agent, sh, carPos);   // Ф17.19: 3D-пассажир
             _taxiHint = taxiLine.Length > 0
                 ? (phoneLine.Length > 0 ? taxiLine + "\n" + phoneLine : taxiLine)
                 : phoneLine;
@@ -2780,6 +2786,7 @@ public static partial class LivingCity
                          $"зарплата {wage0:0.0} ₡ (база 55 + 10×вовремя §8.2)");
                 ShowToast($"Смена закрыта: +{wage0:0.0} ₡, остановок " +
                           $"{shX.Served}, вовремя {shX.PunctualCount}");
+                ClearBusPax();
                 _busHint = "";
             }
             if (!inBus) return;
@@ -2863,6 +2870,7 @@ public static partial class LivingCity
                         // автопилот гаснет, лог CI чистый
                         if (demo && _busAgent != null && _busAgent.InBus)
                             _busAgent.ToggleBus();
+                        ClearBusPax();
                         _busHint = "";
                     }
                 }
@@ -2888,6 +2896,7 @@ public static partial class LivingCity
             }
 
             // HUD смены
+            StepBusPax(agent, sh);   // Ф17.19: вошедшие пассажиры видны в салоне
             string head;
             if (sh.NextStopIdx < sh.Stops.Count)
             {
@@ -3170,6 +3179,83 @@ public static partial class LivingCity
             _courierPuY = _courierAgent?.GroundAt?.Invoke(pu.X, pu.Y) ?? 0f;
             _courierDrY = _courierAgent?.GroundAt?.Invoke(dr.X, dr.Y) ?? 0f;
             return (pu, dr);
+        }
+
+        /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир
+        /// виден): стоит у точки посадки, после посадки сидит в кабине
+        /// (Root ТС — следует за машиной), после высадки/просрочки снят.
+        /// Кабина полупрозрачна — сидящего видно сквозь стекло.</summary>
+        private void StepTaxiPax(PlayerAgentNode agent, TaxiShift sh,
+            Vector2 carPos)
+        {
+            var cur = sh.Current;
+            if (cur is { State: TaxiRideState.ToPickup } && _taxiPaxStanding == null)
+            {
+                _taxiPaxStanding = PassengerVis.Make(cur.Id % 4, false);
+                AddChild(_taxiPaxStanding);
+                _taxiPaxStanding.Position = new Vector3(
+                    cur.Pickup.X, _taxiPuY + 0.02f, cur.Pickup.Y);
+                Vector2 toCar = carPos - cur.Pickup;
+                _taxiPaxStanding.Basis = PassengerVis.FaceBasis(
+                    toCar.LengthSquared() > 1e-4f ? toCar : Vector2.Zero);
+                GD.Print($"[taxi-pax] пассажир ждёт у точки посадки " +
+                         $"(заказ №{cur.Id})");
+            }
+            if (cur is { State: TaxiRideState.Aboard } && _taxiPaxSeated == null)
+            {
+                _taxiPaxStanding?.QueueFree();
+                _taxiPaxStanding = null;
+                if (agent.InCar && agent.Car?.Root != null)
+                {
+                    _taxiPaxSeated = PassengerVis.Make(cur.Id % 4, true);
+                    agent.Car.Root.AddChild(_taxiPaxSeated);
+                    _taxiPaxSeated.Position = PassengerVis.CarSeat;
+                    GD.Print("[taxi-pax] пассажир в кабине (3D) — к адресу");
+                }
+            }
+            if (cur == null && (_taxiPaxStanding != null || _taxiPaxSeated != null))
+            {
+                ClearTaxiPax();
+                GD.Print("[taxi-pax] пассажир вышел (3D-модель снята)");
+            }
+        }
+
+        private void ClearTaxiPax()
+        {
+            _taxiPaxStanding?.QueueFree();
+            _taxiPaxStanding = null;
+            _taxiPaxSeated?.QueueFree();
+            _taxiPaxSeated = null;
+        }
+
+        /// <summary>Ф17.19: вошедшие пассажиры автобусника видны в салоне —
+        /// до PaxMaxVisible у окон (§4.5 «толпа — читаемый сигнал водителю»).
+        /// Меш parenting к Root автобуса — едут вместе с ним.</summary>
+        private void StepBusPax(PlayerAgentNode agent, BusShift sh)
+        {
+            // после закрытия смены салон пуст (EndShift → Active=false)
+            int want = sh.Active ? PassengerVis.VisiblePax(sh.Boarded) : 0;
+            while (_busPax.Count < want && agent.Bus?.Root != null)
+            {
+                var p = PassengerVis.Make((_busPax.Count * 3 + 1) % 4, false);
+                agent.Bus.Root.AddChild(p);
+                p.Basis = PassengerVis.FaceBasis(Vector2.Zero);   // лицом вперёд
+                p.Position = PassengerVis.BusSlot(_busPax.Count);
+                _busPax.Add(p);
+                if (_busPax.Count == 1)
+                    GD.Print("[bus-pax] пассажиры видны в салоне (3D, до 6)");
+            }
+            while (_busPax.Count > want)
+            {
+                _busPax[^1].QueueFree();
+                _busPax.RemoveAt(_busPax.Count - 1);
+            }
+        }
+
+        private void ClearBusPax()
+        {
+            foreach (var p in _busPax) p.QueueFree();
+            _busPax.Clear();
         }
 
         /// <summary>Автопилот демо (GOR_BUS_DEMO=1): следование по пути
