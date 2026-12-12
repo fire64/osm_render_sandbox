@@ -1157,6 +1157,13 @@ public partial class Main : Node3D
             SetStatus($"Готово. Скриншоты: {shotDir}");
             GD.Print($"=== Этап 2 завершён за {sw.ElapsedMilliseconds} мс ===");
             await WaitFrames(2);
+            // Ф17.16: демо-сцена игрока сама ведёт выход (таксист-смена 39 с)
+            if (PlayerAgentNode.Enabled &&
+                EnvS("GOR_PLAYER_DEMO", "0") == "1")
+            {
+                GD.Print("[ci] GOR_PLAYER_DEMO — выход ведёт демо-сцена игрока");
+                return;
+            }
             GetTree().Quit(0);
         }
     }
@@ -1924,6 +1931,7 @@ public partial class Main : Node3D
         // Ф17.4: игрок-пассажир автобуса (E у остановившегося — сесть/выйти)
         if (_livingCity != null && _agent != null)
             _livingCity.StepPlayerBus(_agent, delta);
+            _livingCity.StepTaxiJob(_agent, delta);   // Ф17.16: смена таксиста
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
             return;
@@ -5821,6 +5829,42 @@ public partial class Main : Node3D
             home15 >= 0 && school15 > home15 && sch1 && sch2 && sch3 &&
             PedSim.SchoolFactor(7.5, 0) == 1.4f ? 1 : 0, 1, 0.1);
         PedSim.ResetStats();
+
+        // Ф17.16 (v0.101): смена «таксист» — тариф/оценка/бонус/закрытие
+        bool tf1 = MathF.Abs(TaxiShiftSim.Fare(2400f) - 9.8f) < 0.01f &&
+                   MathF.Abs(TaxiShiftSim.Fare(0f) - 5f) < 0.01f;
+        var shift16 = new TaxiShift { Active = true, StartHours = 8.0 };
+        var ord16 = TaxiShiftSim.MakeOrder(1, new Vector2(0, 0),
+            new Vector2(1200, 0), 8.0);   // 1.2 км → 7.4 ₡, дедлайн 8.15 ч
+        bool tf2 = MathF.Abs(ord16.Fare - 7.4f) < 0.01f &&
+                   Math.Abs(ord16.DeadlineHours - 8.15) < 0.01 &&
+                   TaxiShiftSim.Accept(shift16, ord16, 8.0);
+        bool tf2b = TaxiShiftSim.Accept(shift16,
+            TaxiShiftSim.MakeOrder(2, new Vector2(0, 0), new Vector2(100, 0),
+                8.0), 8.0) == false;   // один активный заказ
+        TaxiShiftSim.ArrivePickup(shift16);
+        var (fare16, bon16, onT16) = TaxiShiftSim.ArriveDrop(shift16, 8.10);
+        bool tf3 = MathF.Abs(fare16 - 7.4f) < 0.01f &&
+                   MathF.Abs(bon16 - 2.85f) < 0.01f && onT16 &&
+                   shift16.Delivered == 1 && shift16.OnTime == 1 &&
+                   shift16.Smooth == 1 && shift16.Current == null;
+        Check("Ф17.16: тариф §8.5 (5 ₡ + 2 ₡/км) и полный цикл заказа — дедлайн, посадка/высадка, бонус «вовремя + гладко»",
+            tf1 && tf2 && tf2b && tf3 ? 1 : 0, 1, 0.1);
+
+        var shift16b = new TaxiShift { Active = true };
+        var ord16b = TaxiShiftSim.MakeOrder(3, new Vector2(0, 0),
+            new Vector2(2000, 0), 8.0);
+        TaxiShiftSim.Accept(shift16b, ord16b, 8.0);
+        int exp16 = TaxiShiftSim.ExpireStale(shift16b, ord16b.DeadlineHours + 0.01);
+        bool tf4 = exp16 == 1 && shift16b.Expired == 1 &&
+                   shift16b.Current == null &&
+                   TaxiShiftSim.EndShift(shift16b) == 40f &&
+                   !shift16b.Active &&
+                   TaxiShiftSim.EndShift(shift16b) == 0f;
+        var shift16c = new TaxiShift();   // неактивная: заказ не взять
+        bool tf5 = !TaxiShiftSim.Accept(shift16c, ord16b, 8.0);
+        Check("Ф17.16: просрочка заказа у точки посадки + закрытие смены (база 40 ₡ §8.2, повтор — 0, неактивная не берёт)",
+            tf4 && tf5 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

@@ -380,6 +380,8 @@ public partial class PlayerAgentNode : Node3D
         }
     }
 
+    private MeshInstance3D _carBody;   // Ф17.16: перекраска в таксистский жёлтый
+
     private void BuildCarMesh()
     {
         Car.Root = new Node3D();
@@ -391,6 +393,7 @@ public partial class PlayerAgentNode : Node3D
             Position = new Vector3(0f, 0.62f, 0f),
         };
         body.MaterialOverride = MakeMat(new Color(0.78f, 0.16f, 0.12f));
+        _carBody = body;
         Car.Root.AddChild(body);
 
         var cabin = new MeshInstance3D
@@ -443,6 +446,22 @@ public partial class PlayerAgentNode : Node3D
             Car.Root.AddChild(w);
             Car.BindWheel(i, w);
         }
+    }
+
+    /// <summary>Ф17.16 (§5.7): таксистская перекраска ТС игрока — жёлтый
+    /// кузов + светящийся знак «TAXI» на крыше.</summary>
+    public void PaintTaxi()
+    {
+        if (_carBody == null) return;
+        _carBody.MaterialOverride = MakeMat(new Color(0.92f, 0.75f, 0.1f));
+        var sign = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(0.62f, 0.16f, 0.22f) },
+            Position = new Vector3(0f, 1.45f, -0.1f),
+        };
+        sign.MaterialOverride = MakeMat(new Color(1f, 0.92f, 0.3f),
+            new Color(1f, 0.85f, 0.15f));
+        Car.Root?.AddChild(sign);
     }
 
     private static StandardMaterial3D MakeMat(Color albedo, Color? emission = null)
@@ -619,6 +638,20 @@ public partial class PlayerAgentNode : Node3D
             GD.Print("[player] DEMO: кадр в движении");
             cam.RequestScreenshot();
         });
+        // Ф17.16: таксист-демо (GOR_TAXI_DEMO=1) — длинная поездка W,
+        // живой цикл смены (заказ → посадка → высадка) в автопрогоне
+        if (System.Environment.GetEnvironmentVariable("GOR_TAXI_DEMO") == "1")
+        {
+            if (InCar && t >= 3.2) _demoDriveW = true;
+            Once("taxistop", 38.0, () => _demoDriveW = false);
+            Once("taxiexit", 38.5, () => ToggleCar());
+            if (t >= 39.0)
+            {
+                GD.Print("[player] DEMO: таксист-смена готова, выход");
+                GetTree().Quit();
+            }
+            return;
+        }
         Once("stop", 5.8, () => _demoDriveW = false);
         Once("exit", 6.2, () => ToggleCar());
         Once("shot4", 7.0, () =>

@@ -2196,6 +2196,10 @@ public static partial class LivingCity
                     if (e && !_ePrev) OpenMenu(it.Kind, it.Label);
                 }
                 else _hintText = "";
+                if (_taxiHint.Length > 0)   // Ф17.16: смена таксиста поверх
+                    _hintText = _hintText.Length > 0
+                        ? _taxiHint + "\n" + _hintText
+                        : _taxiHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -2392,6 +2396,18 @@ public static partial class LivingCity
         private VehicleState _playerBus;
         private bool _lastPlayerE;
 
+        // Ф17.16 (v0.101, GDD §8.2/§5.7): смена «таксист» — заказы на
+        // телефон, тариф 5 ₡ + 2 ₡/км (§8.5), оценка «вовремя + гладко»
+        private TaxiShift _taxiShift = new();
+        private PlayerAgentNode _taxiAgent;
+        private int _taxiOrderId;
+        private uint _taxiRng = 20261212u;
+        private float _taxiPrevSpeed, _taxiHarshCool, _taxiSpawnTimer;
+        private double _taxiMetricTimer;
+        private bool _taxiPainted, _taxiRPrev, _taxiEPrev;
+        private MeshInstance3D _taxiMark;
+        private string _taxiHint = "";
+
         public void StepPlayerBus(PlayerAgentNode agent, double delta)
         {
             bool e = Input.IsKeyPressed(Key.E);
@@ -2436,6 +2452,260 @@ public static partial class LivingCity
                     break;
                 }
             }
+        }
+
+        /// <summary>Ф17.16: шаг смены таксиста (Main зовёт рядом с
+        /// StepPlayerBus). Смена начинается со входом в ТС, закрывается
+        /// выходом; заказы на телефон (R — взять, E — посадка/высадка).</summary>
+        public void StepTaxiJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_TAXI_JOB") == "1";
+            if (!job || agent?.Car == null) return;
+            _taxiAgent = agent;
+            float dt = (float)delta;
+            double dtH = delta / 60.0;   // §9.1: 1 с = 1 игровая минута
+            float prevSpeed = _taxiPrevSpeed;
+            _taxiPrevSpeed = MathF.Abs(agent.Car.Speed);
+
+            if (agent.InCar && !_taxiShift.Active)
+            {
+                _taxiShift = new TaxiShift
+                { Active = true, StartHours = _hoursAbs };
+                if (!_taxiPainted)
+                {
+                    agent.PaintTaxi();   // §5.7: жёлтый кузов + знак
+                    _taxiPainted = true;
+                }
+                ShowToast("Смена таксиста: заказы придут на телефон [R]");
+                GD.Print("[taxi] смена начата (GOR_TAXI_JOB=1, " +
+                         "тариф 5 ₡ + 2 ₡/км §8.5)");
+            }
+            else if (!agent.InCar && _taxiShift.Active)
+            {
+                float pay = TaxiShiftSim.EndShift(_taxiShift);
+                EconomySim.PlayerWallet += pay;
+                float total = pay + _taxiShift.FaresSum + _taxiShift.BonusSum;
+                ShowToast($"Смена закрыта: итого +{total:0.0} ₡, " +
+                          $"доставок {_taxiShift.Delivered}");
+                GD.Print($"[taxi-metrics] смена закрыта: заказов " +
+                         $"{_taxiShift.Issued}, доставок {_taxiShift.Delivered}, " +
+                         $"просрочено {_taxiShift.Expired}, вовремя " +
+                         $"{_taxiShift.OnTime}/{Math.Max(_taxiShift.Delivered, 1)}, " +
+                         $"гладких {_taxiShift.Smooth}, тарифы " +
+                         $"{_taxiShift.FaresSum:0.0} ₡, бонусы " +
+                         $"{_taxiShift.BonusSum:0.0} ₡, база {pay:0} ₡, " +
+                         $"итого +{total:0.0} ₡");
+                HideTaxiMark();
+                _taxiHint = "";
+                return;
+            }
+            if (!_taxiShift.Active) return;
+
+            var sh = _taxiShift;
+            var carPos = new Vector2(agent.Car.Pos.X, agent.Car.Pos.Y);
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_TAXI_DEMO") == "1";
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_taxiEPrev;
+            _taxiEPrev = eKey;
+            bool rKey = Input.IsKeyPressed(Key.R);
+            bool rPress = rKey && !_taxiRPrev;
+            _taxiRPrev = rKey;
+            if (demo) ePress = rPress = false;   // демо: без клавиш
+
+            // резкое торможение с пассажиром — «негладко» (оценка §8.2)
+            _taxiHarshCool -= dt;
+            if (sh.Current is { State: TaxiRideState.Aboard } &&
+                prevSpeed - _taxiPrevSpeed > 4.5f && _taxiHarshCool <= 0f)
+            {
+                sh.HarshBrakes++;
+                _taxiHarshCool = 2f;
+            }
+
+            if (TaxiShiftSim.ExpireStale(sh, _hoursAbs) > 0)
+                ShowToast("Заказ просрочен — пассажир ушёл");
+
+            // спавнер заказов: свободен — через паузу новый (демо — сразу)
+            if (sh.Current == null)
+            {
+                _taxiSpawnTimer += dt;
+                float gap = demo ? 0.8f : 6f;
+                if (_taxiSpawnTimer >= gap &&
+                    PedNet is { Nodes.Count: > 8 })
+                {
+                    _taxiSpawnTimer = 0f;
+                    var pts = demo
+                        ? DemoOrderPoints(agent.Car)
+                        : PickOrderPoints(carPos);
+                    if (pts.HasValue)
+                    {
+                        var o = TaxiShiftSim.MakeOrder(++_taxiOrderId,
+                            pts.Value.Pickup, pts.Value.Drop, _hoursAbs);
+                        sh.Issued++;
+                        if (demo) TaxiShiftSim.Accept(sh, o, _hoursAbs);
+                        _taxiPendingOrder = demo ? null : o;
+                        _taxiPending = _taxiPendingOrder != null;
+                    }
+                }
+            }
+
+            // телефон: взять заказ [R] (v1: один активный заказ)
+            string phoneLine = _taxiPending && _taxiPendingOrder != null &&
+                sh.Current == null
+                ? $"[R] ВЗЯТЬ ЗАКАЗ №{_taxiPendingOrder.Id} · " +
+                  $"{_taxiPendingOrder.DistanceM / 1000f:F1} км · " +
+                  $"{_taxiPendingOrder.Fare:0.0} ₡"
+                : "";
+            if (_taxiPending && _taxiPendingOrder != null &&
+                sh.Current == null && rPress &&
+                TaxiShiftSim.Accept(sh, _taxiPendingOrder, _hoursAbs))
+            {
+                _taxiPending = false;
+                _taxiPendingOrder = null;
+                ShowToast($"Заказ №{sh.Current.Id} принят — к пассажиру");
+            }
+
+            // фазы заказа: к пассажиру / везём; HUD — две строки
+            string taxiLine = "";
+            if (sh.Current is { } cur)
+            {
+                float dPu = carPos.DistanceTo(cur.Pickup);
+                float dDr = carPos.DistanceTo(cur.Drop);
+                if (cur.State == TaxiRideState.ToPickup && dPu < 12f &&
+                    (ePress || demo))
+                {
+                    TaxiShiftSim.ArrivePickup(sh);
+                    ShowToast($"Пассажир сел (заказ №{cur.Id}) — " +
+                              $"к адресу {dDr:F0} м");
+                }
+                else if (cur.State == TaxiRideState.Aboard && dDr < 12f &&
+                         (ePress || demo))
+                {
+                    var (fare, bonus, onTime) =
+                        TaxiShiftSim.ArriveDrop(sh, _hoursAbs);
+                    EconomySim.PlayerWallet += fare + bonus;
+                    ShowToast(onTime
+                        ? $"Заказ №{cur.Id}: +{fare:0.0} ₡ +бонус {bonus:0.0} ₡ (вовремя)"
+                        : $"Заказ №{cur.Id}: +{fare:0.0} ₡ (опоздал)");
+                }
+
+                taxiLine = cur.State == TaxiRideState.ToPickup
+                    ? $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡ · пассажир {dPu:F0} м" +
+                      (dPu < 12f ? " [E] посадка" : "")
+                    : $"ТАКСИ №{cur.Id} · {cur.Fare:0.0} ₡ · адрес {dDr:F0} м" +
+                      (dDr < 12f ? " [E] высадка" : "");
+                ShowTaxiMark(cur.State == TaxiRideState.ToPickup
+                    ? cur.Pickup : cur.Drop,
+                    cur.State == TaxiRideState.ToPickup);
+            }
+            else HideTaxiMark();
+            _taxiHint = taxiLine.Length > 0
+                ? (phoneLine.Length > 0 ? taxiLine + "\n" + phoneLine : taxiLine)
+                : phoneLine;
+
+            // метрики смены (GOR_TAXI_METRICS=1, раз в 10 с)
+            _taxiMetricTimer += dt;
+            if (_taxiMetricTimer >= 10f)
+            {
+                _taxiMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_TAXI_METRICS") == "1")
+                    GD.Print($"[taxi-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"заказов {sh.Issued}, принят/доставлено " +
+                             $"{sh.Accepted}/{sh.Delivered}, просрочено " +
+                             $"{sh.Expired}, вовремя {sh.OnTime}, гладких " +
+                             $"{sh.Smooth}, тарифы {sh.FaresSum:0.0} ₡, " +
+                             $"бонусы {sh.BonusSum:0.0} ₡, кошелёк " +
+                             $"{EconomySim.PlayerWallet:0.0} ₡");
+            }
+        }
+
+        private TaxiOrder _taxiPendingOrder;
+        private bool _taxiPending;
+
+        /// <summary>Точка заказа у узлов пешеходной сети: пассажир — житель
+        /// у своей остановки/дома; адрес — другой узел ≥ 300 м (детерминизм).</summary>
+        private (Vector2 Pickup, Vector2 Drop)? PickOrderPoints(Vector2 car)
+        {
+            for (int a = 0; a < 12; a++)
+            {
+                _taxiRng = _taxiRng * 1664525u + 1013904223u;
+                int ri = (int)((_taxiRng >> 8) % (uint)_residents.Count);
+                var r = _residents[ri];
+                int pn = r.StopNode >= 0 ? r.StopNode : r.HomeNode;
+                if (pn < 0) continue;
+                var pu = PedNet.Nodes[pn];
+                var pu2 = new Vector2(pu.X, pu.Z);
+                float dCar = pu2.DistanceTo(car);
+                if (dCar < 60f || dCar > 600f) continue;
+                _taxiPuY = pu.Y;
+                for (int b = 0; b < 12; b++)
+                {
+                    _taxiRng = _taxiRng * 1664525u + 1013904223u;
+                    int di = (int)((_taxiRng >> 8) % (uint)_residents.Count);
+                    var r2 = _residents[di];
+                    int dn = r2.HomeNode >= 0 ? r2.HomeNode : r2.StopNode;
+                    if (dn < 0) continue;
+                    var dr = PedNet.Nodes[dn];
+                    var dr2 = new Vector2(dr.X, dr.Z);
+                    float dRide = pu2.DistanceTo(dr2);
+                    if (dRide < 300f || dRide > 1800f) continue;
+                    _taxiDrY = dr.Y;
+                    return (pu2, dr2);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Демо-приёмка: пассажир и адрес по курсу машины —
+        /// автопрогон едет вперёд (W) и проходит обе точки по прямой.</summary>
+        private (Vector2 Pickup, Vector2 Drop)? DemoOrderPoints(PlayerCar car)
+        {
+            var f = car.ForwardXZ();
+            var pu = car.Pos + f * 35f;
+            var dr = car.Pos + f * 130f;
+            _taxiPuY = _taxiAgent?.GroundAt?.Invoke(pu.X, pu.Y) ?? 0f;
+            _taxiDrY = _taxiAgent?.GroundAt?.Invoke(dr.X, dr.Y) ?? 0f;
+            return (pu, dr);
+        }
+
+        private float _taxiPuY, _taxiDrY;   // высоты точек заказа (узлы/рельеф)
+
+        /// <summary>Луч-маркер точки заказа (жёлтый — пассажир, зелёный — адрес).</summary>
+        private void ShowTaxiMark(Vector2 p, bool pickup)
+        {
+            if (_taxiMark == null)
+            {
+                _taxiMark = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 14f },
+                };
+                var m = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(1f, 0.85f, 0.2f, 0.65f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                m.EmissionEnabled = true;
+                m.Emission = new Color(1f, 0.8f, 0.15f);
+                m.EmissionEnergyMultiplier = 1.8f;
+                _taxiMark.MaterialOverride = m;
+                AddChild(_taxiMark);
+            }
+            float y = pickup ? _taxiPuY : _taxiDrY;
+            _taxiMark.Position = new Vector3(p.X, y + 7f, p.Y);
+            _taxiMark.Visible = true;
+            var mat = _taxiMark.MaterialOverride as StandardMaterial3D;
+            if (mat != null)
+                mat.AlbedoColor = pickup
+                    ? new Color(1f, 0.85f, 0.2f, 0.65f)
+                    : new Color(0.3f, 1f, 0.45f, 0.65f);
+        }
+
+        private void HideTaxiMark()
+        {
+            if (_taxiMark != null) _taxiMark.Visible = false;
         }
 
         private int SpawnVehicles(List<TrafficPath> allPaths, TrafficKind kind,

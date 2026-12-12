@@ -1,0 +1,134 @@
+using Godot;
+
+/// <summary>
+/// Ф17.16 (v0.101, GDD §8.2/§5.7/§8.5): смена «таксист» — заказы на телефон,
+/// тариф 5 ₡ + 2 ₡/км, оценка по времени («вовремя») и гладкости (резкие
+/// торможения), база смены 40 ₡ + бонусы. Чистая логика (без сцены) —
+/// самотест зовёт напрямую; ввод/камера/HUD — PlayerAgentNode/LivingCity.
+/// </summary>
+public enum TaxiRideState { Idle, ToPickup, Aboard, ToDrop }
+
+public sealed class TaxiOrder
+{
+    public int Id;
+    public Vector2 Pickup, Drop;      // мировые XZ
+    public float DistanceM;           // маршрутное расстояние (оценка/тариф)
+    public float Fare;                // BaseFare + PerKm·км (§8.5)
+    public double DeadlineHours;      // «вовремя» = высадка до этого часа
+    public TaxiRideState State = TaxiRideState.Idle;
+}
+
+public sealed class TaxiShift
+{
+    public bool Active;
+    public double StartHours;
+    public int Issued, Accepted, Delivered, Expired;
+    public int OnTime, Smooth;        // качество смены (§8.2: время + комфорт)
+    public float FaresSum, BonusSum;
+    public int HarshBrakes;           // за текущую поездку (гасит «гладко»)
+    public TaxiOrder Current;         // активный заказ (один за раз, v1)
+    public double RideStartHours;
+}
+
+public static class TaxiShiftSim
+{
+    public const float BaseFare = 5f;     // §8.5: такси 5 ₡ + 2 ₡/км
+    public const float PerKm = 2f;
+    public const float ShiftBase = 40f;   // §8.2: база смены таксиста
+    public const float BonusFrac = 0.25f; // бонус «вовремя» = 25 % тарифа
+    public const float SmoothTip = 1f;    // чай «гладко» (0 резких торможений)
+
+    public static float Fare(float distM) => BaseFare + PerKm * distM / 1000f;
+
+    /// <summary>Оценка времени поездки: городские ~10 м/с с запасом 1.5×
+    /// плюс минута на посадку (часы игрового времени).</summary>
+    public static double EstimateHours(float distM) =>
+        distM / 10f * 1.5 / 3600.0 + 1.0 / 60.0;   // сек → часы
+
+    public static TaxiOrder MakeOrder(int id, Vector2 pickup, Vector2 drop,
+        double hours)
+    {
+        float d = pickup.DistanceTo(drop);
+        return new TaxiOrder
+        {
+            Id = id,
+            Pickup = pickup,
+            Drop = drop,
+            DistanceM = d,
+            Fare = Fare(d),
+            // окно: оценка поездки + 5 минут на подъезд к пассажиру
+            DeadlineHours = hours + EstimateHours(d) + 5.0 / 60.0,
+        };
+    }
+
+    /// <summary>Взять заказ (телефон): один активный за раз (v1).</summary>
+    public static bool Accept(TaxiShift sh, TaxiOrder o, double hours)
+    {
+        if (sh == null || o == null || !sh.Active || sh.Current != null)
+            return false;
+        o.State = TaxiRideState.ToPickup;
+        sh.Current = o;
+        sh.Accepted++;
+        sh.RideStartHours = hours;
+        return true;
+    }
+
+    /// <summary>Пассажир сел (E у точки посадки) — едем к адресу.</summary>
+    public static bool ArrivePickup(TaxiShift sh)
+    {
+        if (sh?.Current is not { State: TaxiRideState.ToPickup }) return false;
+        sh.Current.State = TaxiRideState.Aboard;
+        return true;
+    }
+
+    /// <summary>Высадка (E у адреса): тариф + бонусы, оценка по времени
+    /// и гладкости. Возвращает (тариф, бонус, вовремя); при пустой смене — нули.</summary>
+    public static (float Fare, float Bonus, bool OnTime) ArriveDrop(
+        TaxiShift sh, double hours)
+    {
+        if (sh?.Current is not { State: TaxiRideState.Aboard })
+            return (0f, 0f, false);
+        var o = sh.Current;
+        bool onTime = hours <= o.DeadlineHours;
+        float bonus = 0f;
+        if (onTime)
+        {
+            bonus += o.Fare * BonusFrac;
+            sh.OnTime++;
+        }
+        if (sh.HarshBrakes == 0)
+        {
+            bonus += SmoothTip;
+            sh.Smooth++;
+        }
+        sh.FaresSum += o.Fare;
+        sh.BonusSum += bonus;
+        sh.Delivered++;
+        sh.Current = null;
+        sh.HarshBrakes = 0;
+        return (o.Fare, bonus, onTime);
+    }
+
+    /// <summary>Просрочка: заказ висит без пассажира дольше окна — уходит.
+    /// Возвращает число просроченных (0 или 1, v1).</summary>
+    public static int ExpireStale(TaxiShift sh, double hours)
+    {
+        if (sh?.Current is { State: TaxiRideState.ToPickup } o &&
+            hours > o.DeadlineHours)
+        {
+            sh.Current = null;
+            sh.Expired++;
+            return 1;
+        }
+        return 0;
+    }
+
+    /// <summary>Закрытие смены: база 40 ₡ (§8.2) — тарифы и бонусы уже
+    /// начислены по ходу. Итог смены, Active=false.</summary>
+    public static float EndShift(TaxiShift sh)
+    {
+        if (sh == null || !sh.Active) return 0f;
+        sh.Active = false;
+        return ShiftBase;
+    }
+}
