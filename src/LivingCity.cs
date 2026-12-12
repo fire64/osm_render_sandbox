@@ -2261,6 +2261,10 @@ public static partial class LivingCity
                     _hintText = _hintText.Length > 0
                         ? _medHint + "\n" + _hintText
                         : _medHint;
+                if (_polHint.Length > 0)       // Ф17.25: смена полицейского поверх
+                    _hintText = _hintText.Length > 0
+                        ? _polHint + "\n" + _hintText
+                        : _polHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -3046,6 +3050,21 @@ public static partial class LivingCity
         private MeshInstance3D _medMark;
         private string _medHint = "";
 
+        // Ф17.25 (v0.110, GDD §8.2/§6.2): смена «полицейский» — патруль +
+        // вызовы диспетчера 02 (Fight), задержание в 12 м / 15 с,
+        // «задержания/штрафы», база 60 ₡
+        private PoliceShift _polShift = new();
+        private PlayerAgentNode _polAgent;
+        private int _polCallId;
+        private float _polMetricTimer;
+        private bool _polRPrev, _polEPrev, _polXPrev, _polStarted,
+            _polPainted, _polArrest;
+        private float _polXCool;   // пауза старт/закрытие (одна рамка)
+        private readonly HashSet<int> _polDone = new();   // инциденты, закрытые игроком
+        private PoliceCall _polPending;   // предложенный диспетчером 02 вызов
+        private MeshInstance3D _polMark;
+        private string _polHint = "";
+
         /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
         /// StepBusJob). Смена стартует сразу (пешком/ТС §8.2), закрывается
         /// [X]; заказы на телефон, забор посылки и доставка у адреса [E]
@@ -3822,6 +3841,274 @@ public static partial class LivingCity
         private void HideMedMark()
         {
             if (_medMark != null) _medMark.Visible = false;
+        }
+
+        // ------------------------------------------------------------------
+        // Ф17.25 (v0.110, GDD §8.2/§6.2): смена «полицейский» — «патруль +
+        // вызовы диспетчера». Старт [X], диспетчер 02 отдаёт ближайшую драку
+        // города (Fight — 1★ «мелочь: окрик/штраф» §6.2), [R] выезд, [E]
+        // задержание on/off (12 м, 15 с); NPC-патруль разнял первым —
+        // Missed. Тёмно-синее ТС + мигалка (§5.8).
+        // ------------------------------------------------------------------
+
+        /// <summary>Шаг смены «полицейский» (Main зовёт рядом с StepMedJob).
+        /// Демо GOR_POLICE_DEMO=1 — автостарт, вызовы по курсу ТС,
+        /// авто-задержание, автозакрытие после 3 задержанных.</summary>
+        public void StepPoliceJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_POLICE_JOB") == "1";
+            if (!job || agent?.Cam == null) return;
+            _polAgent = agent;
+            float dt = (float)delta;
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_POLICE_DEMO") == "1";
+
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_polEPrev;
+            _polEPrev = eKey;
+            bool rKey = Input.IsKeyPressed(Key.R);
+            bool rPress = rKey && !_polRPrev;
+            _polRPrev = rKey;
+            bool xKey = Input.IsKeyPressed(Key.X);
+            bool xPress = xKey && !_polXPrev;
+            _polXPrev = xKey;
+            if (demo) ePress = rPress = xPress = false;   // демо: без клавиш
+            _polXCool -= dt;
+
+            var sh = _polShift;
+            bool inCar = agent.InCar && agent.Car != null;
+            Vector2 pos = inCar
+                ? agent.Car.Pos
+                : new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+
+            // закрытие смены: [X], в демо — после 3 задержанных
+            if (sh.Active && (xPress || (demo && sh.Arrests >= 3)))
+            {
+                float pay = PoliceShiftSim.EndShift(sh);
+                EconomySim.PlayerWallet += pay;
+                float total = pay + sh.PaySum + sh.BonusSum;
+                ShowToast($"Смена закрыта: итого +{total:0.0} ₡, " +
+                          $"задержаний {sh.Arrests}, упущено {sh.Missed}");
+                GD.Print($"[pol-metrics] смена закрыта: вызовов {sh.Issued}, " +
+                         $"задержаний {sh.Arrests} (оперативно {sh.Fast}), " +
+                         $"штрафов выписано {sh.Fines}, разняли чужие " +
+                         $"{sh.Missed}, оплаты {sh.PaySum:0.0} ₡, бонусы " +
+                         $"{sh.BonusSum:0.0} ₡, база {pay:0} ₡ (§8.2), " +
+                         $"итого +{total:0.0} ₡");
+                if (demo)
+                {
+                    if (_polAgent != null && _polAgent.InCar)
+                        _polAgent.ToggleCar();   // выход из ТС — лог CI чистый
+                    _polAgent.PolDemoQuit = true;
+                }
+                _polArrest = false;
+                _polPending = null;
+                HidePolMark();
+                _polHint = "";
+                _polXCool = 0.6f;   // одна рамка — одно действие по [X]
+                return;
+            }
+
+            // старт: автоматически один раз; повторная смена — снова [X]
+            if (!sh.Active && (!_polStarted || (xPress && _polXCool <= 0f)))
+            {
+                _polShift = new PoliceShift
+                { Active = true, StartHours = _hoursAbs };
+                _polStarted = true;
+                ShowToast("Смена полицейского: диспетчер 02 отдаёт вызовы — [R] выезд");
+                GD.Print("[pol] смена начата (GOR_POLICE_JOB=1, задержание " +
+                         "15 ₡ + штраф выписан, бонус «оперативно» 25 %, " +
+                         "база 60 ₡ §8.2)");
+            }
+            sh = _polShift;
+            if (!sh.Active) return;
+
+            if (inCar && !_polPainted)
+            {
+                agent.PaintPolice();   // §5.8: тёмно-синий кузов + мигалка
+                _polPainted = true;
+            }
+
+            // гонка с NPC-патрулями: драку разняли чужие → Missed
+            if (sh.Current is { IncidentId: >= 0 } curGone)
+            {
+                var incGone = FindIncident(curGone.IncidentId);
+                if (incGone == null || incGone.Resolved)
+                {
+                    PoliceShiftSim.ForfeitNpc(sh);
+                    _polDone.Add(curGone.IncidentId);
+                    ShowToast($"Драку №{curGone.Id} разняли чужие — не задержан");
+                }
+            }
+
+            float dCur = sh.Current != null
+                ? pos.DistanceTo(new Vector2(sh.Current.Pos.X, sh.Current.Pos.Z))
+                : float.MaxValue;
+
+            // демо-приёмка: вызовы по курсу ТС (подозреваемый в 24 м),
+            // автоприём без клавиш
+            if (demo && sh.Current == null && inCar)
+            {
+                var c = PoliceShiftSim.MakeCall(++_polCallId,
+                    DemoPolicePoints(agent.Car), _hoursAbs);
+                PoliceShiftSim.Accept(sh, c);
+                ShowToast($"Выезд №{c.Id}: диспетчер 02 — драка впереди");
+            }
+
+            // диспетчер 02: держим один предложенный вызов до решения игрока
+            if (!demo && sh.Current == null)
+            {
+                if (_polPending != null)
+                {
+                    var pin = _polPending.IncidentId >= 0
+                        ? FindIncident(_polPending.IncidentId) : null;
+                    if (pin == null || pin.Resolved)
+                    {
+                        // предложение умерло до приёма — ждать следующего
+                        _polPending = null;
+                    }
+                }
+                if (_polPending == null)
+                {
+                    float bd = float.MaxValue;
+                    EmsSim.Incident best = null;
+                    foreach (var inc in _emsIncidents)
+                    {
+                        if (inc.Kind != EmsSim.IncKind.Fight || inc.Resolved ||
+                            _polDone.Contains(inc.Id)) continue;
+                        float d = new Vector2(inc.Pos.X, inc.Pos.Z)
+                            .DistanceTo(pos);
+                        if (d < bd) { bd = d; best = inc; }
+                    }
+                    if (best != null)
+                        _polPending = PoliceShiftSim.MakeCall(++_polCallId,
+                            best.Pos, _hoursAbs, best.Id);
+                }
+            }
+
+            // телефон диспетчера 02: принять выезд [R]
+            string phoneLine = _polPending != null && sh.Current == null
+                ? $"[R] ВЫЕЗД №{_polPending.Id} · драка " +
+                  $"{pos.DistanceTo(new Vector2(_polPending.Pos.X, _polPending.Pos.Z)):F0} м"
+                : "";
+            if (_polPending != null && sh.Current == null && rPress &&
+                PoliceShiftSim.Accept(sh, _polPending))
+            {
+                ShowToast($"Выезд №{sh.Current.Id} принят — к подозреваемому " +
+                          $"{pos.DistanceTo(new Vector2(sh.Current.Pos.X, sh.Current.Pos.Z)):F0} м");
+                _polPending = null;
+            }
+
+            // задержание: [E] — вкл/выкл в радиусе 12 м; демо — авто при подходе
+            string polLine = "";
+            if (sh.Current is { } cur)
+            {
+                float dSus = pos.DistanceTo(
+                    new Vector2(cur.Pos.X, cur.Pos.Z));
+                bool inRange = dSus <= PoliceShiftSim.ArrestRange;
+                if (ePress && inRange) _polArrest = !_polArrest;
+                if (demo && inRange) _polArrest = true;
+                if (PoliceShiftSim.StepArrest(sh, dt, _polArrest ? dSus : 999f))
+                {
+                    var (pay, bonus, fast) = PoliceShiftSim.Arrest(sh);
+                    EconomySim.PlayerWallet += pay + bonus;
+                    if (cur.IncidentId >= 0)
+                    {
+                        _polDone.Add(cur.IncidentId);
+                        var inc = FindIncident(cur.IncidentId);
+                        if (inc != null) inc.Resolved = true;   // патруль свободен
+                    }
+                    ShowToast($"Задержан №{cur.Id}: +{pay:0.0} ₡, штраф выписан" +
+                              (fast ? $" +бонус {bonus:0.0} ₡ (оперативно)" : ""));
+                    _polArrest = false;
+                    HidePolMark();
+                }
+                else
+                {
+                    ShowPolMark(cur.Pos);
+                    float pct = Math.Clamp(
+                        sh.ArrestT / PoliceShiftSim.ArrestSec * 100f, 0f, 99f);
+                    polLine = _polArrest && inRange
+                        ? $"ПОЛИЦЕЙСКИЙ №{cur.Id} · задержание {pct:F0} %"
+                        : $"ПОЛИЦЕЙСКИЙ №{cur.Id} · драка {dSus:F0} м" +
+                          (inRange ? " [E] задержание"
+                              : " — подъехать ближе (12 м)");
+                }
+            }
+            else HidePolMark();
+            _polHint = polLine.Length > 0
+                ? (phoneLine.Length > 0 ? polLine + "\n" + phoneLine : polLine)
+                : phoneLine;
+
+            // демо: газ к подозреваемому / тормоз у точки задержания
+            // (ведёт PlayerAgent); страховка: точка вне досягаемости
+            // (перелетели на скорости или встали в затор) — переносим
+            // вызов на 10 м по курсу ТС (демо-точки синтетические)
+            if (demo && sh.Current is { IncidentId: < 0 } &&
+                dCur > PoliceShiftSim.ArrestRange + 2f &&
+                (dCur > 50f || MathF.Abs(agent.Car.Speed) < 0.6f))
+                sh.Current.Pos = DemoPolicePoints(agent.Car);
+            agent.PolDemoDrive = demo && inCar &&
+                (sh.Current == null || dCur > 10f);
+            agent.PolDemoBrake = demo && inCar && sh.Current != null &&
+                dCur <= 10f && MathF.Abs(agent.Car.Speed) > 0.3f;
+
+            // метрики смены (GOR_POLICE_METRICS=1, раз в 10 с)
+            _polMetricTimer += dt;
+            if (_polMetricTimer >= 10f)
+            {
+                _polMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_POLICE_METRICS") == "1")
+                    GD.Print($"[pol-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"вызовов {sh.Issued}, задержаний {sh.Arrests} " +
+                             $"(оперативно {sh.Fast}), разняли чужие {sh.Missed}, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
+                             $"до подозреваемого {dCur:F0} м, " +
+                             $"задержание {sh.ArrestT:F0}/{PoliceShiftSim.ArrestSec:F0} с");
+            }
+        }
+
+        /// <summary>Демо-приёмка: драка по курсу ТС в 24 м — автопрогон
+        /// доезжает по прямой и задерживает (в 12 м).</summary>
+        private Vector3 DemoPolicePoints(PlayerCar car)
+        {
+            var f = car.ForwardXZ();
+            var p2 = car.Pos + f * 24f;
+            float gy = _polAgent?.GroundAt?.Invoke(p2.X, p2.Y) ?? 0f;
+            return new Vector3(p2.X, gy, p2.Y);
+        }
+
+        /// <summary>Луч-маркер вызова (сине-фиолетовый — диспетчер 02).</summary>
+        private void ShowPolMark(Vector3 p)
+        {
+            if (_polMark == null)
+            {
+                _polMark = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh
+                    { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 14f },
+                };
+                var m = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.5f, 0.35f, 1f, 0.65f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                m.EmissionEnabled = true;
+                m.Emission = new Color(0.45f, 0.3f, 1f);
+                m.EmissionEnergyMultiplier = 1.8f;
+                _polMark.MaterialOverride = m;
+                AddChild(_polMark);
+            }
+            _polMark.Position = new Vector3(p.X, p.Y + 7f, p.Z);
+            _polMark.Visible = true;
+        }
+
+        private void HidePolMark()
+        {
+            if (_polMark != null) _polMark.Visible = false;
         }
 
         /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир

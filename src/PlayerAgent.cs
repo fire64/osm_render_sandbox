@@ -412,6 +412,12 @@ public partial class PlayerAgentNode : Node3D
     public bool MedDemoBrake;
     public bool MedDemoQuit;
 
+    // Ф17.25: демо-смена полицейского — «газ»/«тормоз» и выход ведёт
+    // LivingCity.StepPoliceJob (газ — к драке, тормоз — у точки задержания)
+    public bool PolDemoDrive;
+    public bool PolDemoBrake;
+    public bool PolDemoQuit;
+
     /// <summary>Скорость для HUD: км/ч (в ТС — машины, пешком — своя камера).</summary>
     public float SpeedKmh =>
         InCar ? MathF.Abs(Car?.Speed ?? 0f) * 3.6f : (Cam?.Speed ?? 0f) * 3.6f;
@@ -720,6 +726,29 @@ public partial class PlayerAgentNode : Node3D
         Car.Root?.AddChild(beacon);
     }
 
+    /// <summary>Ф17.25 (§5.8): тёмно-синий кузов + красно-синие маяки.</summary>
+    public void PaintPolice()
+    {
+        if (_carBody == null) return;
+        _carBody.MaterialOverride = MakeMat(new Color(0.10f, 0.15f, 0.35f));
+        var red = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(0.34f, 0.14f, 0.20f) },
+            Position = new Vector3(0.25f, 1.45f, -0.1f),
+        };
+        red.MaterialOverride = MakeMat(new Color(1f, 0.25f, 0.2f),
+            new Color(1f, 0.15f, 0.12f));
+        Car.Root?.AddChild(red);
+        var blue = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(0.34f, 0.14f, 0.20f) },
+            Position = new Vector3(-0.25f, 1.45f, -0.1f),
+        };
+        blue.MaterialOverride = MakeMat(new Color(0.3f, 0.5f, 1f),
+            new Color(0.25f, 0.45f, 1f));
+        Car.Root?.AddChild(blue);
+    }
+
     private static StandardMaterial3D MakeMat(Color albedo, Color? emission = null)
     {
         var m = new StandardMaterial3D { AlbedoColor = albedo };
@@ -758,6 +787,7 @@ public partial class PlayerAgentNode : Node3D
             if (_demoDriveW) { w = true; s = a = d = hand = false; }
             if (FireDemoBrake) { w = false; s = true; a = d = hand = false; }
             if (MedDemoBrake) { w = false; s = true; a = d = hand = false; }
+            if (PolDemoBrake) { w = false; s = true; a = d = hand = false; }
             if (!blocked)
                 Car.Step(dt, Grid, GroundAt, w, s, a, d, hand);
             else
@@ -886,6 +916,7 @@ public partial class PlayerAgentNode : Node3D
     private bool _demoDriveW;
     private double _fireQuitT = -1;   // Ф17.23: момент закрытия смены пожарного
     private double _medQuitT = -1;   // Ф17.24: момент закрытия смены медика
+    private double _polQuitT = -1;   // Ф17.25: момент закрытия смены полицейского
     private readonly HashSet<string> _demoDone = new();
 
     private void DemoStep(double delta)
@@ -1000,6 +1031,23 @@ public partial class PlayerAgentNode : Node3D
                 if (t >= _medQuitT + 1.5)
                 {
                     GD.Print("[player] DEMO: смена медика закрыта, выход");
+                    GetTree().Quit();
+                }
+            }
+            return;
+        }
+        // Ф17.25: полицейский-демо (GOR_POLICE_DEMO=1) — газ/тормоз ведёт
+        // LivingCity (PolDemoDrive — к драке, PolDemoBrake — у точки
+        // задержания); закрытие смены и выход из ТС — тоже LivingCity
+        if (System.Environment.GetEnvironmentVariable("GOR_POLICE_DEMO") == "1")
+        {
+            _demoDriveW = InCar && PolDemoDrive;
+            if (PolDemoQuit)
+            {
+                if (_polQuitT < 0) _polQuitT = t;
+                if (t >= _polQuitT + 1.5)
+                {
+                    GD.Print("[player] DEMO: смена полицейского закрыта, выход");
                     GetTree().Quit();
                 }
             }

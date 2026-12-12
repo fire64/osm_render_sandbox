@@ -1937,6 +1937,7 @@ public partial class Main : Node3D
             _livingCity.StepCourierJob(_agent, delta);   // Ф17.18: смена курьера
             _livingCity.StepFireJob(_agent, delta);   // Ф17.23: смена пожарного
             _livingCity.StepMedJob(_agent, delta);   // Ф17.24: смена медика
+            _livingCity.StepPoliceJob(_agent, delta);   // Ф17.25: смена полицейского
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -6134,6 +6135,40 @@ public partial class Main : Node3D
                    !MedShiftSim.Accept(new MedShift(), mc1); // неактивная не берёт
         Check("Ф17.24: медик §8.2 — помощь в 10 м (вне — не идёт), «скоро» ≤60 с +25 %, потеря — чужая скорая первой, база 65 ₡, неактивная не берёт",
             mm1 && mf1 && mm2 && mm3 && mf2 && mm4 ? 1 : 0, 1, 0.1);
+
+        // Ф17.25 (v0.110): смена «полицейский» — задержание в 12 м / 15 с,
+        // «оперативно» ≤ 45 с с принятия, потеря — чужой патруль разнял,
+        // штраф выписан, база 60 ₡
+        var pshift = new PoliceShift { Active = true, StartHours = 8.0 };
+        var pc1 = PoliceShiftSim.MakeCall(1, new Vector3(0, 0, 0), 8.0, 301);
+        bool pp1 = PoliceShiftSim.Accept(pshift, pc1) &&
+                   !PoliceShiftSim.Accept(pshift,            // один активный вызов
+                       PoliceShiftSim.MakeCall(2, new Vector3(9, 0, 0), 8.0)) &&
+                   pshift.Issued == 1;
+        bool pf1 = false;
+        for (int i = 0; i < 20; i++) pf1 |= PoliceShiftSim.StepArrest(pshift, 1f, 10f);
+        var (ppay, pbon, pfast) = PoliceShiftSim.Arrest(pshift);
+        bool pp2 = MathF.Abs(ppay - 15f) < 0.01f && pbon > 0f && pfast && // задержание ≤ 45 с — «оперативно»
+                   pshift.Arrests == 1 && pshift.Fines == 1 &&            // штраф выписан §6.2
+                   MathF.Abs(pshift.PaySum - 15f) < 0.01f;
+        PoliceShiftSim.Accept(pshift,
+            PoliceShiftSim.MakeCall(3, new Vector3(50, 0, 0), 8.1, 302));
+        bool pp3 = !PoliceShiftSim.StepArrest(pshift, 5f, 40f) &&  // вне 12 м — задержание не идёт
+                   PoliceShiftSim.ForfeitNpc(pshift) &&            // чужой патруль разнял
+                   pshift.Missed == 1 &&
+                   !PoliceShiftSim.ForfeitNpc(pshift);             // повтор — не считается
+        PoliceShiftSim.Accept(pshift,
+            PoliceShiftSim.MakeCall(4, new Vector3(0, 0, 0), 8.2, 303));
+        for (int i = 0; i < 46; i++) PoliceShiftSim.StepArrest(pshift, 1f, 40f); // долго ехали (вне 12 м)
+        bool pf2 = false;
+        for (int i = 0; i < 20; i++) pf2 |= PoliceShiftSim.StepArrest(pshift, 1f, 10f);
+        var (ppay2, pbon2, pfast2) = PoliceShiftSim.Arrest(pshift);
+        bool pp4 = !pfast2 && pbon2 == 0f &&                      // задержание после 45 с — без бонуса
+                   MathF.Abs(PoliceShiftSim.EndShift(pshift) - 60f) < 0.01f &&
+                   !pshift.Active && PoliceShiftSim.EndShift(pshift) == 0f &&
+                   !PoliceShiftSim.Accept(new PoliceShift(), pc1); // неактивная не берёт
+        Check("Ф17.25: полицейский §8.2 — задержание в 12 м (вне — не идёт), «оперативно» ≤45 с +25 %, штраф выписан, потеря — чужой патруль первым, база 60 ₡, неактивная не берёт",
+            pp1 && pf1 && pp2 && pp3 && pf2 && pp4 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
