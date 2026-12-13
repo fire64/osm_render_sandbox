@@ -418,6 +418,10 @@ public partial class PlayerAgentNode : Node3D
     public bool PolDemoBrake;
     public bool PolDemoQuit;
 
+    // Ф17.26: демо-смена продавца — игрок пешком у кассы, ведёт
+    // LivingCity.StepShopJob (спавн/обслуживание/закрытие); выход по флагу
+    public bool ShopDemoQuit;
+
     /// <summary>Скорость для HUD: км/ч (в ТС — машины, пешком — своя камера).</summary>
     public float SpeedKmh =>
         InCar ? MathF.Abs(Car?.Speed ?? 0f) * 3.6f : (Cam?.Speed ?? 0f) * 3.6f;
@@ -917,6 +921,7 @@ public partial class PlayerAgentNode : Node3D
     private double _fireQuitT = -1;   // Ф17.23: момент закрытия смены пожарного
     private double _medQuitT = -1;   // Ф17.24: момент закрытия смены медика
     private double _polQuitT = -1;   // Ф17.25: момент закрытия смены полицейского
+    private double _shopQuitT = -1;   // Ф17.26: момент закрытия смены продавца
     private readonly HashSet<string> _demoDone = new();
 
     private void DemoStep(double delta)
@@ -1048,6 +1053,21 @@ public partial class PlayerAgentNode : Node3D
                 if (t >= _polQuitT + 1.5)
                 {
                     GD.Print("[player] DEMO: смена полицейского закрыта, выход");
+                    GetTree().Quit();
+                }
+            }
+            return;
+        }
+        // Ф17.26: продавец-демо (GOR_SHOP_DEMO=1) — игрок пешком у кассы,
+        // спавн/обслуживание/закрытие ведёт LivingCity.StepShopJob
+        if (System.Environment.GetEnvironmentVariable("GOR_SHOP_DEMO") == "1")
+        {
+            if (ShopDemoQuit)
+            {
+                if (_shopQuitT < 0) _shopQuitT = t;
+                if (t >= _shopQuitT + 1.5)
+                {
+                    GD.Print("[player] DEMO: смена продавца закрыта, выход");
                     GetTree().Quit();
                 }
             }

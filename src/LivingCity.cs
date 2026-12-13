@@ -2265,6 +2265,10 @@ public static partial class LivingCity
                     _hintText = _hintText.Length > 0
                         ? _polHint + "\n" + _hintText
                         : _polHint;
+                if (_shopHint.Length > 0)      // Ф17.26: смена продавца поверх
+                    _hintText = _hintText.Length > 0
+                        ? _shopHint + "\n" + _hintText
+                        : _shopHint;
 
                 // приёмка кадров: принудительно открытое меню
                 if (_forceMenuKind.Length > 0 && _interactables.Count > 0)
@@ -3064,6 +3068,29 @@ public static partial class LivingCity
         private PoliceCall _polPending;   // предложенный диспетчером 02 вызов
         private MeshInstance3D _polMark;
         private string _polHint = "";
+
+        // Ф17.26 (v0.111, GDD §8.2/§8.1): смена «продавец» — витрина,
+        // покупатели-педы у кассы, «касса за смену», база 30 ₡
+        private ShopShift _shopShift = new();
+        private PlayerAgentNode _shopAgent;
+        private int _shopCustId;
+        private float _shopMetricTimer, _shopSpawnT;
+        private bool _shopXPrev, _shopEPrev, _shopStarted, _shopServeOn;
+        private float _shopXCool;
+        private Vector3 _shopCounter;
+        private Vector2 _shopFace = new(1f, 0f);   // направление очереди
+        private MeshInstance3D _shopMark;
+        private string _shopHint = "";
+        private readonly List<ShopPed> _shopPeds = new();
+
+        /// <summary>Покупатель смены продавца: пед + очередь (§4.5).</summary>
+        private sealed class ShopPed
+        {
+            public ShopCustomer C;
+            public MeshInstance3D Vis;
+            public Vector3 Pos, Target;
+            public bool Queued, Serving;
+        }
 
         /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
         /// StepBusJob). Смена стартует сразу (пешком/ТС §8.2), закрывается
@@ -4109,6 +4136,260 @@ public static partial class LivingCity
         private void HidePolMark()
         {
             if (_polMark != null) _polMark.Visible = false;
+        }
+
+        // ------------------------------------------------------------------
+        // Ф17.26 (v0.111, GDD §8.2/§8.1): смена «продавец» — «смена в
+        // магазине (витрина)», оценка «касса за смену», база 30 ₡. Касса —
+        // ближайший интерактив «shop» в 25 м или витрина у места старта
+        // (решение v1 — POI-магазины редки). Покупатели-педы (PassengerVis,
+        // §4.5) приходят сами: подход → очередь (≤3), терпение 25 с →
+        // ушли; у кассы обслуживание 4 с — идёт при игроке в 6 м и [E]-
+        // режиме (демо — всегда), продажа — случайный товар
+        // EconomySim.ShopMenu (цены §8.1: вода 2 … сувенир 15 ₡).
+        // ------------------------------------------------------------------
+
+        /// <summary>Шаг смены «продавец» (Main зовёт рядом с StepPoliceJob).
+        /// Демо GOR_SHOP_DEMO=1 — автостарт (витрина у точки спавна),
+        /// авто-обслуживание, автозакрытие при кассе ≥ 150 ₡.</summary>
+        public void StepShopJob(PlayerAgentNode agent, double delta)
+        {
+            bool job = System.Environment.GetEnvironmentVariable(
+                "GOR_SHOP_JOB") == "1";
+            if (!job || agent?.Cam == null) return;
+            _shopAgent = agent;
+            float dt = (float)delta;
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_SHOP_DEMO") == "1";
+
+            bool eKey = Input.IsKeyPressed(Key.E);
+            bool ePress = eKey && !_shopEPrev;
+            _shopEPrev = eKey;
+            bool xKey = Input.IsKeyPressed(Key.X);
+            bool xPress = xKey && !_shopXPrev;
+            _shopXPrev = xKey;
+            if (demo) { ePress = false; _shopServeOn = true; }
+            _shopXCool -= dt;
+
+            var sh = _shopShift;
+            var ppos = new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+
+            // закрытие: [X], в демо — касса ≥ GoodCash (показ бонуса
+            // «оживлённая витрина» гарантирован)
+            if (sh.Active && (xPress || (demo && sh.Cash >= ShopShiftSim.GoodCash)))
+            {
+                float basePay = ShopShiftSim.EndShift(sh);
+                float bonus = ShopShiftSim.Bonus(sh);
+                EconomySim.PlayerWallet += basePay + bonus;
+                float total = basePay + bonus;
+                ShowToast($"Смена закрыта: касса {sh.Cash:0.0} ₡ за смену, " +
+                          $"итого +{total:0.0} ₡");
+                GD.Print($"[shop-metrics] смена закрыта: покупателей " +
+                         $"{sh.Served + sh.Walked}, обслужено {sh.Served}, " +
+                         $"ушли без покупки {sh.Walked}, касса {sh.Cash:0.0} ₡ " +
+                         $"(§8.2), база {basePay:0} ₡" +
+                         (bonus > 0f
+                             ? $", бонус «оживлённая витрина» {bonus:0.0} ₡"
+                             : "") +
+                         $", итого +{total:0.0} ₡");
+                if (demo) _shopAgent.ShopDemoQuit = true;
+                foreach (var ped in _shopPeds) ped.Vis.QueueFree();
+                _shopPeds.Clear();
+                HideShopMark();
+                _shopHint = "";
+                _shopXCool = 0.6f;   // одна рамка — одно действие по [X]
+                return;
+            }
+
+            // старт: автоматически один раз; повторная смена — снова [X]
+            if (!sh.Active && (!_shopStarted || (xPress && _shopXCool <= 0f)))
+            {
+                _shopShift = new ShopShift
+                { Active = true, StartHours = _hoursAbs };
+                _shopStarted = true;
+                bool found = false;
+                foreach (var it in _interactables)
+                    if (it.Kind == "shop" && new Vector2(it.Pos.X, it.Pos.Z)
+                            .DistanceTo(ppos) <= 25f)
+                    {
+                        _shopCounter = it.Pos;
+                        found = true;
+                        break;
+                    }
+                if (found)
+                    ShowToast("Смена продавца: касса у магазина — [E] у кассы");
+                else
+                {
+                    float gy = _shopAgent?.GroundAt?.Invoke(ppos.X, ppos.Y) ?? 0f;
+                    _shopCounter = new Vector3(ppos.X, gy, ppos.Y);
+                    ShowToast("Смена продавца: магазина рядом нет — витрина у места старта");
+                }
+                var to = ppos - new Vector2(_shopCounter.X, _shopCounter.Z);
+                _shopFace = to.Length() > 0.5f
+                    ? to.Normalized() : new Vector2(1f, 0f);
+                ShowShopMark(_shopCounter);
+                GD.Print("[shop] смена начата (GOR_SHOP_JOB=1, обслуживание " +
+                         "4 с, терпение 25 с, очередь ≤3, бонус «оживлённая " +
+                         "витрина» 25 % при кассе ≥ 150 ₡, база 30 ₡ §8.2)");
+            }
+            sh = _shopShift;
+            if (!sh.Active) return;
+
+            float dCounter = ppos.DistanceTo(
+                new Vector2(_shopCounter.X, _shopCounter.Z));
+
+            // спавн покупателей: вход в 9 м против направления очереди
+            _shopSpawnT -= dt;
+            if (_shopSpawnT <= 0f &&
+                _shopPeds.Count < ShopShiftSim.QueueMax + 4)
+            {
+                _shopSpawnT = demo ? 6f : 9f;
+                var vis = PassengerVis.Make(_shopCustId % 4, false);
+                AddChild(vis);
+                var dir = new Vector2(-_shopFace.X, -_shopFace.Y);
+                var sp = _shopCounter + new Vector3(dir.X, 0, dir.Y) * 9f;
+                var ped = new ShopPed
+                {
+                    C = ShopShiftSim.MakeCustomer(++_shopCustId),
+                    Vis = vis,
+                    Pos = sp,
+                    Target = QueueSlot(_shopPeds.Count),
+                };
+                float gy = _shopAgent?.GroundAt?.Invoke(sp.X, sp.Z)
+                    ?? _shopCounter.Y;
+                vis.Position = new Vector3(sp.X, gy, sp.Z);
+                vis.Basis = PassengerVis.FaceBasis(_shopFace);
+                _shopPeds.Add(ped);
+            }
+
+            // подход и терпение: не дошёл/не дождался за 25 с — ушёл
+            for (int i = _shopPeds.Count - 1; i >= 0; i--)
+            {
+                var ped = _shopPeds[i];
+                if (ped.Serving) continue;   // на кассе терпение стоит
+                if (ShopShiftSim.StepPatience(ped.C, dt))
+                {
+                    if (ShopShiftSim.WalkOff(sh, ped.C))
+                        ShowToast("Покупатель ушёл без покупки");
+                    ped.Vis.QueueFree();
+                    _shopPeds.RemoveAt(i);
+                    continue;
+                }
+                var tp = new Vector2(ped.Target.X, ped.Target.Z);
+                var cp = new Vector2(ped.Pos.X, ped.Pos.Z);
+                float d = cp.DistanceTo(tp);
+                if (d > 0.35f)
+                {
+                    var dir2 = (tp - cp) / d;
+                    ped.Pos += new Vector3(dir2.X, 0, dir2.Y) *
+                               MathF.Min(1.4f * dt, d);
+                    float gy = _shopAgent?.GroundAt
+                        ?.Invoke(ped.Pos.X, ped.Pos.Z) ?? _shopCounter.Y;
+                    ped.Vis.Position = new Vector3(ped.Pos.X, gy, ped.Pos.Z);
+                    ped.Vis.Basis = PassengerVis.FaceBasis(dir2);
+                }
+                else ped.Queued = true;
+            }
+
+            // очередь: пересчёт целей по индексу (после ухода — подтягиваются)
+            int slot = 0;
+            foreach (var ped in _shopPeds)
+                if (ped.Queued && !ped.Serving &&
+                    slot < ShopShiftSim.QueueMax)
+                    ped.Target = QueueSlot(slot++);
+
+            // свободная касса — первый в очереди (автоматом, v1)
+            if (sh.Serving == null)
+                foreach (var ped in _shopPeds)
+                    if (ped.Queued && !ped.Serving)
+                    {
+                        if (ShopShiftSim.BeginSale(sh, ped.C))
+                        {
+                            ped.Serving = true;
+                            ped.Target = QueueSlot(0);
+                        }
+                        break;
+                    }
+
+            // обслуживание: 4 с, идёт при игроке в 6 м и [E]-режиме
+            if (ePress && dCounter <= 6f && sh.Serving != null)
+                _shopServeOn = !_shopServeOn;
+            if (sh.Serving != null && _shopServeOn && dCounter <= 6f &&
+                ShopShiftSim.StepSale(sh, dt))
+            {
+                var pedS = _shopPeds.Find(p => p.Serving);
+                var (name, price) = ShopShiftSim.Sell(sh);
+                ShowToast($"Продано: {name} {price:0} ₡ — касса {sh.Cash:0} ₡");
+                if (pedS != null)
+                {
+                    pedS.Vis.QueueFree();
+                    _shopPeds.Remove(pedS);
+                }
+            }
+
+            // HUD
+            string shopLine;
+            if (sh.Serving != null)
+                shopLine = dCounter > 6f
+                    ? $"ПРОДАВЕЦ · касса {sh.Cash:0} ₡ · покупатель ждёт — вернуться к кассе (6 м)"
+                    : _shopServeOn
+                        ? $"ПРОДАВЕЦ · касса {sh.Cash:0} ₡ · обслуживание " +
+                          $"{Math.Clamp(sh.SaleT / ShopShiftSim.SaleSec * 100f, 0f, 99f):F0} %"
+                        : $"ПРОДАВЕЦ · касса {sh.Cash:0} ₡ · [E] обслужить";
+            else
+                shopLine = $"ПРОДАВЕЦ · касса {sh.Cash:0} ₡ · " +
+                           $"очередь {_shopPeds.Count}";
+            _shopHint = shopLine;
+
+            // метрики смены (GOR_SHOP_METRICS=1, раз в 10 с)
+            _shopMetricTimer += dt;
+            if (_shopMetricTimer >= 10f)
+            {
+                _shopMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_SHOP_METRICS") == "1")
+                    GD.Print($"[shop-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"обслужено {sh.Served}, ушли {sh.Walked}, " +
+                             $"касса {sh.Cash:0.0} ₡, в очереди {_shopPeds.Count}, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
+                             $"до кассы {dCounter:F0} м");
+            }
+        }
+
+        /// <summary>Точка очереди: перед кассой по направлению к игроку
+        /// (slot 0 — у кассы).</summary>
+        private Vector3 QueueSlot(int i) => _shopCounter +
+            new Vector3(_shopFace.X, 0, _shopFace.Y) * (0.9f + 0.8f * i);
+
+        /// <summary>Луч-маркер кассы (янтарный — витрина).</summary>
+        private void ShowShopMark(Vector3 p)
+        {
+            if (_shopMark == null)
+            {
+                _shopMark = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh
+                    { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 10f },
+                };
+                var m = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(1f, 0.75f, 0.2f, 0.65f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                m.EmissionEnabled = true;
+                m.Emission = new Color(1f, 0.7f, 0.15f);
+                m.EmissionEnergyMultiplier = 1.8f;
+                _shopMark.MaterialOverride = m;
+                AddChild(_shopMark);
+            }
+            _shopMark.Position = new Vector3(p.X, p.Y + 5f, p.Z);
+            _shopMark.Visible = true;
+        }
+
+        private void HideShopMark()
+        {
+            if (_shopMark != null) _shopMark.Visible = false;
         }
 
         /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир

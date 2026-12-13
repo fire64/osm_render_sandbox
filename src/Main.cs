@@ -1938,6 +1938,7 @@ public partial class Main : Node3D
             _livingCity.StepFireJob(_agent, delta);   // Ф17.23: смена пожарного
             _livingCity.StepMedJob(_agent, delta);   // Ф17.24: смена медика
             _livingCity.StepPoliceJob(_agent, delta);   // Ф17.25: смена полицейского
+            _livingCity.StepShopJob(_agent, delta);   // Ф17.26: смена продавца
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -6169,6 +6170,43 @@ public partial class Main : Node3D
                    !PoliceShiftSim.Accept(new PoliceShift(), pc1); // неактивная не берёт
         Check("Ф17.25: полицейский §8.2 — задержание в 12 м (вне — не идёт), «оперативно» ≤45 с +25 %, штраф выписан, потеря — чужой патруль первым, база 60 ₡, неактивная не берёт",
             pp1 && pf1 && pp2 && pp3 && pf2 && pp4 ? 1 : 0, 1, 0.1);
+
+        // Ф17.26 (v0.111): смена «продавец» — касса занята (одна продажа за
+        // раз), обслуживание 4 с, терпение 25 с → ушёл, касса = цены §8.1,
+        // бонус «оживлённая витрина» ≥150 ₡ +25 %, база 30 ₡
+        var sshift = new ShopShift { Active = true, StartHours = 9.0 };
+        var sc1 = ShopShiftSim.MakeCustomer(1);
+        bool ss1 = ShopShiftSim.BeginSale(sshift, sc1) &&
+                   !ShopShiftSim.BeginSale(sshift,           // касса занята
+                       ShopShiftSim.MakeCustomer(2)) &&
+                   !ShopShiftSim.BeginSale(sshift, null);
+        bool sf1 = false;
+        for (int i = 0; i < 5; i++) sf1 |= ShopShiftSim.StepSale(sshift, 1f);
+        float cash1 = ShopShiftSim.Sell(sshift).Price;
+        bool ss2 = sf1 && cash1 > 0f && sshift.Served == 1 &&
+                   MathF.Abs(sshift.Cash - cash1) < 0.01f;   // касса = цена §8.1
+        var sc3 = ShopShiftSim.MakeCustomer(3);
+        bool sw1 = false;
+        for (int i = 0; i < 26; i++) sw1 |= ShopShiftSim.StepPatience(sc3, 1f);
+        bool ss3 = sw1 && ShopShiftSim.WalkOff(sshift, sc3) &&  // терпение 25 с → ушёл
+                   sshift.Walked == 1 &&
+                   !ShopShiftSim.WalkOff(sshift, sc3);          // повтор — не считается
+        bool ss4 = ShopShiftSim.Bonus(sshift) == 0f;            // до закрытия бонуса нет
+        while (sshift.Cash < ShopShiftSim.GoodCash)
+        {
+            var c = ShopShiftSim.MakeCustomer(100 + sshift.Served);
+            ShopShiftSim.BeginSale(sshift, c);
+            for (int i = 0; i < 4; i++) ShopShiftSim.StepSale(sshift, 1f);
+            ShopShiftSim.Sell(sshift);
+        }
+        float shopBase = ShopShiftSim.EndShift(sshift);
+        float shopBonus = ShopShiftSim.Bonus(sshift);
+        bool ss5 = MathF.Abs(shopBase - 30f) < 0.01f &&        // база 30 ₡ §8.2
+                   shopBonus > 7.4f && shopBonus < 7.6f &&      // касса ≥150 → +25 %
+                   !sshift.Active && ShopShiftSim.EndShift(sshift) == 0f &&
+                   !ShopShiftSim.BeginSale(new ShopShift(), sc1); // неактивная не берёт
+        Check("Ф17.26: продавец §8.2 — касса занята (одна продажа за раз), обслуживание 4 с, терпение 25 с → ушёл, касса = цены §8.1, бонус «оживлённая витрина» ≥150 ₡ +25 %, база 30 ₡, неактивная не берёт",
+            ss1 && ss2 && ss3 && ss4 && ss5 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
