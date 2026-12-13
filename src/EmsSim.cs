@@ -92,6 +92,23 @@ public static class EmsSim
         >= 6 => 6, >= 5 => 4, >= 4 => 2, _ => 0,
     };
 
+    /// <summary>Ф17.29 (v0.114, §6.2 v3 «реальные машины»): юниты
+    /// полиция/SWAT (мир города EmsUnit) в радиусе r от точки — участвуют
+    /// в розыске игрока (окрик/задержание/видимость). Чистый хелпер —
+    /// самотест; в рантайме минимальная дистанция берётся в StepWanted.</summary>
+    public static int PoliceUnitsNear(
+        System.Collections.Generic.List<Unit> units, Godot.Vector2 pos,
+        float r)
+    {
+        int n = 0;
+        if (units == null) return 0;
+        foreach (var u in units)
+            if ((u.Kind == UnitKind.Police || u.Kind == UnitKind.Swat) &&
+                new Godot.Vector2(u.Pos.X, u.Pos.Z).DistanceTo(pos) <= r)
+                n++;
+        return n;
+    }
+
     // Ф17.14 (v0.99, GDD §6.2): «смена цвета ТС (сервис перекраски)» —
     // уход от розыска: пока машина перекрашена, деэскалация вдвое быстрее
     private static bool _repainted;

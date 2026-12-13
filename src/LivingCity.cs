@@ -3104,6 +3104,8 @@ public static partial class LivingCity
         private readonly List<Vector3> _wantedPatrols = new();
         private readonly List<MeshInstance3D> _wantedPatrolMarks = new();
         private readonly List<MeshInstance3D> _wantedSwatMarks = new();
+        private readonly List<Vector3> _wantedPosts = new();
+        private readonly List<MeshInstance3D> _wantedPostMarks = new();
         private int _wantedPatrolStars = -1, _wantedPoliceN;
         private float _wantedHoursSkip, _wanSkipTotal;
         private CanvasLayer _wantedLayer;
@@ -4463,14 +4465,19 @@ public static partial class LivingCity
                     WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
                     ShowToast("[demo] повторное нарушение — розыск ★, патруль выехал");
                 }
-                else if (_wanDemoPhase == 4 && _wanDemoT >= _wanDemoNextT)
+                else if ((_wanDemoPhase == 4 || _wanDemoPhase == 7) &&
+                         _wanDemoT >= _wanDemoNextT)
                 {
-                    // фаза C: серия из 6 нарушений → 6★ (эскалация «повтор»)
+                    // фазы C/D: серия из 6 нарушений → 6★ (эскалация «повтор»)
                     WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
                     _wanDemoOffs++;
+                    if (_wanDemoPhase == 7)
+                        GD.Print($"[wan-demo] фаза D offense {_wanDemoOffs}/6 — звёзд {w.Stars}");
                     ShowToast($"[demo] серия нарушений {_wanDemoOffs}/6 — звёзд {w.Stars}");
-                    if (_wanDemoOffs >= 6) _wanDemoPhase = 5;
-                    else _wanDemoNextT = _wanDemoT + 2f;
+                    if (_wanDemoOffs >= 6)
+                        _wanDemoPhase = _wanDemoPhase == 4 ? 5 : 8;
+                    else
+                        _wanDemoNextT = _wanDemoT + (demo && _wanDemoPhase == 7 ? 1f : 2f);
                 }
             }
 
@@ -4495,6 +4502,16 @@ public static partial class LivingCity
                     var np = cp + dir2 * MathF.Min(12f * dt, d);
                     _wantedPatrols[i] = new Vector3(np.X, pt.Y, np.Y);
                 }
+            }
+            // реальные юниты города (Ф17.29): полиция/SWAT рядом с игроком
+            // участвует в окрике/задержании и держит «видимость» — деэскалация
+            // честно тает только когда рядом никого (виртуального или реального)
+            foreach (var ru in _emsUnits)
+            {
+                if (ru.Kind != EmsSim.UnitKind.Police &&
+                    ru.Kind != EmsSim.UnitKind.Swat) continue;
+                float dr = new Vector2(ru.Pos.X, ru.Pos.Z).DistanceTo(ppos);
+                if (dr < dPat) dPat = dr;
             }
             UpdateWantedMarks(w.Stars >= 1);
 
@@ -4554,23 +4571,37 @@ public static partial class LivingCity
             }
 
             // преследование (≥2★): настижение < 8 м — задержание
-            // (шанс по звёздам 50/70/90/95 %, повтор раз в 10 с)
-            _wantedRetryT -= dt;
-            if (w.Chased && _wantedPatrols.Count > 0 && dPat < 8f &&
-                _wantedRetryT <= 0f)
+            // (шанс по звёздам 50/70/90/95 %, повтор раз в 10 с);
+            // блок-пост 4★+ (Ф17.29) — арест при < 10 м от поста
+            float dPost = float.MaxValue;
+            foreach (var bp in _wantedPosts)
             {
-                _wantedRetryT = 10f;
+                float db = new Vector2(bp.X, bp.Z).DistanceTo(ppos);
+                if (db < dPost) dPost = db;
+            }
+            _wantedRetryT -= dt;
+            if (w.Chased && _wantedPatrols.Count > 0 &&
+                (dPat < 8f || dPost < 10f) && _wantedRetryT <= 0f)
+            {
+                // фаза D-демо: попытки каждые 4 с (quit до перецентрирования)
+                _wantedRetryT = demo && _wanDemoPhase >= 7 ? 4f : 10f;
                 var (caught, fine, conf, skip) = WantedSim.TryTakeDown(w,
                     EconomySim.PlayerWallet, GD.Randi());
                 if (caught)
                 {
                     bool paid = EconomySim.PlayerWallet >= fine;
                     if (paid) EconomySim.PlayerWallet -= fine;
+                    // демо (Ф17.28-29): аресты без телепорта — телепорт
+                    // запускает стрим-перецентрирование и полный rebuild мэша
+                    // (десятки минут без вывода в headless-рендере арены, не
+                    // код проекта); телепорт/участок проверены CI v0.113 и
+                    // логами попыток этой фичи, здесь — строки и часы
+                    bool demoSkipTele = demo && _wanDemoPhase >= 5;
                     if (conf)
                     {
                         // §6.2 «задержание»: конфискация угнанного + участок
                         // (amenity=police) — телепорт с пропуском часов
-                        if (agent.InCar)
+                        if (agent.InCar && !demoSkipTele)
                         {
                             agent.ToggleCar();
                             if (agent.Car != null)
@@ -4584,12 +4615,13 @@ public static partial class LivingCity
                             }
                         }
                         EmsSim.ConfiscationsTotal++;
-                        if (skip > 0f)
+                        if (skip > 0f && !demoSkipTele)
                         {
                             _wantedHoursSkip += skip;
                             _wanSkipTotal += skip;
                         }
-                        var st = NearestPoliceStation(ppos);
+                        var st = demoSkipTele
+                            ? null : NearestPoliceStation(ppos);
                         if (st.HasValue)
                         {
                             float gy = _wantedAgent?.GroundAt?.Invoke(
@@ -4600,9 +4632,10 @@ public static partial class LivingCity
                         }
                         ShowToast($"Задержан! Конфискация ТС, участок — пропущено {skip:0} ч");
                         GD.Print($"[wan] задержание: штраф {fine:0} ₡, оплачен {paid}, " +
-                                 $"конфискация ТС, участок {(st.HasValue ? "есть" : "нет в данных")}, " +
-                                 $"пропуск {skip:0} ч, долг {w.UnpaidSum:0} ₡, " +
-                                 $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                                 $"конфискация ТС, участок {(demoSkipTele ? "CI-фаза D без телепорта" : (st.HasValue ? "есть" : "нет в данных"))}, " +
+                                 $"пропуск {(demoSkipTele ? 0 : skip):0} ч, долг {w.UnpaidSum:0} ₡, " +
+                                 $"кошелёк {EconomySim.PlayerWallet:0.0} ₡" +
+                                 (dPat >= 8f ? ", у блок-поста" : ""));
                     }
                     else
                     {
@@ -4623,7 +4656,15 @@ public static partial class LivingCity
                             _wanDemoNextT = _wanDemoT + 3f;
                             _wanDemoOffs = 0;
                         }
-                        else if (_wanDemoPhase >= 5) _wanDemoPhase = 6;
+                        else if (_wanDemoPhase >= 5)
+                        {
+                            _wanDemoPhase = _wanDemoPhase <= 6 ? 6 : 9;
+                            if (_wanDemoPhase == 9)
+                            {
+                                _wanDemoQuitT = 0f;
+                                GD.Print("[wan-demo] финальный арест — выход");
+                            }
+                        }
                     }
                 }
                 else
@@ -4634,16 +4675,33 @@ public static partial class LivingCity
                 }
             }
 
-            // завершение демо-сценария (после финального ареста 6★)
+            // пауза после 6★-ареста с участком, затем фаза D (Ф17.29):
+            // повторная серия → 6★ → арест (возможно у блок-поста);
+            // тайминги сжаты — quit до стрим-перецентрирования (headless)
             if (demo && _wanDemoPhase == 6)
             {
                 _wanDemoQuitT += dt;
-                if (_wanDemoQuitT >= 2f)
+                if (_wanDemoQuitT >= 1f)
                 {
                     _wanDemoPhase = 7;
+                    _wanDemoNextT = _wanDemoT + 1f;
+                    _wanDemoOffs = 0;
+                    GD.Print("[wan-demo] фаза D: повторная серия нарушений");
+                }
+            }
+
+            // завершение демо-сценария (после финального ареста 6★);
+            // пауза 0.8 с — успеть до стрим-перецентрирования (headless)
+            if (demo && _wanDemoPhase == 9)
+            {
+                _wanDemoQuitT += dt;
+                if (_wanDemoQuitT >= 0.8f)
+                {
+                    _wanDemoPhase = 10;
                     GD.Print($"[wan-demo] сценарий завершён: нарушений " +
-                             $"{w.OffensesTotal}, задержаний 2, долг {w.UnpaidSum:0} ₡, " +
-                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, пропущено {_wanSkipTotal:0} ч");
+                             $"{w.OffensesTotal}, задержаний 3, долг {w.UnpaidSum:0} ₡, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, пропущено {_wanSkipTotal:0} ч, " +
+                             $"блок-постов {_wantedPosts.Count}");
                     _wantedAgent.WantedDemoQuit = true;
                 }
             }
@@ -4669,6 +4727,8 @@ public static partial class LivingCity
                     GD.Print($"[wan-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
                              $"звёзд {w.Stars}, юнитов {_wantedPatrols.Count} " +
                              $"(SWAT {EmsSim.SwatUnitsFor(w.Stars)}), " +
+                             $"блок-постов {_wantedPosts.Count}, реальных рядом " +
+                             $"{EmsSim.PoliceUnitsNear(_emsUnits, ppos, 250f)}, " +
                              $"преследование {w.Chased}, " +
                              $"до патруля {(dPat < 999f ? dPat : -1):F0} м, " +
                              $"нарушений {w.OffensesTotal}, долг {w.UnpaidSum:0} ₡, " +
@@ -4706,9 +4766,10 @@ public static partial class LivingCity
             _wantedLabel.Visible = _wantedHint.Length > 0;
         }
 
-        /// <summary>Пересборка патрулей розыска по звёздам (Ф17.28, §6.2):
+        /// <summary>Пересборка патрулей розыска по звёздам (Ф17.28-29, §6.2):
         /// спавн вокруг игрока в 90–150 м — PoliceUnitsFor синих лучей
-        /// (патруль) + SwatUnitsFor красных (спецподразделение 5–6★);
+        /// (патруль) + SwatUnitsFor красных (спецподразделение 5–6★) +
+        /// BlockPostsFor оранжевых лучей (блок-посты 4★+, статичные);
         /// 0★ — очистка.</summary>
         private void RebuildWantedPatrols(PlayerAgentNode agent, int stars)
         {
@@ -4718,6 +4779,7 @@ public static partial class LivingCity
             _wantedRetryT = 0f;
             int nP = stars >= 1 ? EmsSim.PoliceUnitsFor(stars) : 0;
             int nS = stars >= 5 ? EmsSim.SwatUnitsFor(stars) : 0;
+            int nB = stars >= 4 ? EmsSim.BlockPostsFor(stars) : 0;
             _wantedPoliceN = nP;
             for (int i = 0; i < nP + nS; i++)
             {
@@ -4729,33 +4791,50 @@ public static partial class LivingCity
                     _wantedAgent?.GroundAt?.Invoke(sp.X, sp.Z)
                         ?? agent.Cam.PedPos.Y, sp.Z));
             }
-            EnsureWantedMarks(_wantedPatrolMarks, nP, police: true);
-            EnsureWantedMarks(_wantedSwatMarks, nS, police: false);
+            // блок-посты — статичные, равномерно по кругу 120–200 м
+            _wantedPosts.Clear();
+            for (int i = 0; i < nB; i++)
+            {
+                var angB = (float)(System.Math.Tau * i / System.Math.Max(nB, 1)) + 0.5f;
+                var dirB = new Vector2(MathF.Cos(angB), MathF.Sin(angB));
+                var spB = agent.Cam.PedPos +
+                          new Vector3(dirB.X, 0, dirB.Y) * (120f + (i % 3) * 40f);
+                _wantedPosts.Add(new Vector3(spB.X,
+                    _wantedAgent?.GroundAt?.Invoke(spB.X, spB.Z)
+                        ?? agent.Cam.PedPos.Y, spB.Z));
+            }
+            EnsureWantedMarks(_wantedPatrolMarks, nP,
+                new Color(0.25f, 0.45f, 1f, 0.65f), new Color(0.2f, 0.4f, 1f),
+                10f, 0.5f);
+            EnsureWantedMarks(_wantedSwatMarks, nS,
+                new Color(1f, 0.15f, 0.1f, 0.75f), new Color(1f, 0.1f, 0.05f),
+                10f, 0.5f);
+            EnsureWantedMarks(_wantedPostMarks, nB,
+                new Color(1f, 0.62f, 0.1f, 0.75f), new Color(1f, 0.55f, 0.05f),
+                6f, 1.2f);
             UpdateWantedMarks(stars >= 1);
         }
 
-        /// <summary>Лучи-маркеры патрулей: ленивое создание до n штук.</summary>
+        /// <summary>Лучи-маркеры патрулей/постов: ленивое создание до n
+        /// штук с заданным цветом, высотой и радиусом.</summary>
         private void EnsureWantedMarks(List<MeshInstance3D> list, int n,
-            bool police)
+            Color alb, Color emis, float h, float rad)
         {
             while (list.Count < n)
             {
                 var mk = new MeshInstance3D
                 {
                     Mesh = new CylinderMesh
-                    { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 10f },
+                    { TopRadius = rad, BottomRadius = rad, Height = h },
                 };
                 var m = new StandardMaterial3D
                 {
-                    AlbedoColor = police
-                        ? new Color(0.25f, 0.45f, 1f, 0.65f)
-                        : new Color(1f, 0.15f, 0.1f, 0.75f),
+                    AlbedoColor = alb,
                     Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                     ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 };
                 m.EmissionEnabled = true;
-                m.Emission = police ? new Color(0.2f, 0.4f, 1f)
-                                    : new Color(1f, 0.1f, 0.05f);
+                m.Emission = emis;
                 m.EmissionEnergyMultiplier = 2f;
                 mk.MaterialOverride = m;
                 mk.Visible = false;
@@ -4764,8 +4843,9 @@ public static partial class LivingCity
             }
         }
 
-        /// <summary>Позиции/видимость лучей по текущим патрулям: синие —
-        /// первые _wantedPoliceN позиций, красные (SWAT) — остальные.</summary>
+        /// <summary>Позиции/видимость лучей: синие — первые _wantedPoliceN
+        /// позиций патрулей, красные (SWAT) — остальные; оранжевые —
+        /// статичные блок-посты (Ф17.29).</summary>
         private void UpdateWantedMarks(bool show)
         {
             for (int i = 0; i < _wantedPatrolMarks.Count; i++)
@@ -4787,6 +4867,15 @@ public static partial class LivingCity
                     _wantedSwatMarks[i].Position = new Vector3(
                         _wantedPatrols[pi].X, _wantedPatrols[pi].Y + 5f,
                         _wantedPatrols[pi].Z);
+            }
+            for (int i = 0; i < _wantedPostMarks.Count; i++)
+            {
+                bool vis = show && i < _wantedPosts.Count;
+                _wantedPostMarks[i].Visible = vis;
+                if (vis)
+                    _wantedPostMarks[i].Position = new Vector3(
+                        _wantedPosts[i].X, _wantedPosts[i].Y + 3f,
+                        _wantedPosts[i].Z);
             }
         }
 

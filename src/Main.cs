@@ -6317,6 +6317,27 @@ public partial class Main : Node3D
             wvLad && wvCeil && wvUnits && wvScales && wvA4 && wvA3 &&
             wvD6 ? 1 : 0, 1, 0.1);
 
+        // Ф17.29 (v0.114): реальные патрули — PoliceUnitsNear: полиция/SWAT
+        // в радиусе от точки участвуют в розыске; скорая/пожарные и дальние — нет
+        var wu = new List<EmsSim.Unit>
+        {
+            new() { Kind = EmsSim.UnitKind.Police,
+                    Pos = new Godot.Vector3(10, 0, 0) },
+            new() { Kind = EmsSim.UnitKind.Swat,
+                    Pos = new Godot.Vector3(0, 0, 200) },
+            new() { Kind = EmsSim.UnitKind.Ambulance,
+                    Pos = new Godot.Vector3(5, 0, 0) },
+            new() { Kind = EmsSim.UnitKind.Police,
+                    Pos = new Godot.Vector3(0, 0, 400) },
+        };
+        bool wnear = EmsSim.PoliceUnitsNear(wu, new Godot.Vector2(0, 0),
+            250f) == 2 &&
+            EmsSim.PoliceUnitsNear(wu, new Godot.Vector2(0, 0), 50f) == 1 &&
+            EmsSim.PoliceUnitsNear(wu, new Godot.Vector2(10, 195), 15f) == 1 &&
+            EmsSim.PoliceUnitsNear(null, new Godot.Vector2(0, 0), 100f) == 0;
+        Check("Ф17.29: реальные патрули §6.2 v3 — PoliceUnitsNear: полиция/SWAT в радиусе считаются (250 м → 2, 50 м → 1, у SWAT 15 м → 1), скорая и дальний патруль нет, null — 0",
+            wnear ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
