@@ -1939,6 +1939,7 @@ public partial class Main : Node3D
             _livingCity.StepMedJob(_agent, delta);   // Ф17.24: смена медика
             _livingCity.StepPoliceJob(_agent, delta);   // Ф17.25: смена полицейского
             _livingCity.StepShopJob(_agent, delta);   // Ф17.26: смена продавца
+            _livingCity.StepWanted(_agent, delta);   // Ф17.27: розыск игрока
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -6207,6 +6208,54 @@ public partial class Main : Node3D
                    !ShopShiftSim.BeginSale(new ShopShift(), sc1); // неактивная не берёт
         Check("Ф17.26: продавец §8.2 — касса занята (одна продажа за раз), обслуживание 4 с, терпение 25 с → ушёл, касса = цены §8.1, бонус «оживлённая витрина» ≥150 ₡ +25 %, база 30 ₡, неактивная не берёт",
             ss1 && ss2 && ss3 && ss4 && ss5 ? 1 : 0, 1, 0.1);
+
+        // Ф17.27 (v0.112): розыск игрока §6.2 — 1★ мелочь (удар; угон —
+        // сигнализация 40 %), повтор/потолок 2★ + преследование, окрик
+        // 40 ₡×звёзды, неуплата → долг и +1 звезда при окрике, деэскалация
+        // 30 с ×2 (2★ 60 с), видимость сбрасывает, задержание 70 %
+        var wsh = new PlayerWanted();
+        bool wr1 = WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0) &&
+                   wsh.Stars == 1;                      // «мелочь» → 1★
+        bool wr2 = !WantedSim.AddOffense(wsh, PlayerOffense.Theft, true,
+                        0x00280000u) &&                 // (rng>>16)%100=40 ≥ 40 — не сработала
+                   wsh.Stars == 1;
+        bool wr3 = WantedSim.AddOffense(wsh, PlayerOffense.Theft, true, 0u) &&
+                   wsh.Stars == 2 && wsh.Chased;        // сигнал сработала → 2★
+        bool wrf = !WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0) &&
+                   wsh.Stars == 2;                      // потолок v1
+        float wrFine1 = WantedSim.Shout(wsh);           // окрик при 2★
+        bool wr4 = MathF.Abs(wrFine1 - 80f) < 0.01f;    // 40 ₡ × 2
+        var (wrCf, wrPaid1) = WantedSim.Comply(wsh, 0f); // кошелёк пуст → долг
+        bool wr5 = !wrPaid1 && wsh.UnpaidCount == 1 &&
+                   MathF.Abs(wsh.UnpaidSum - 80f) < 0.01f &&
+                   wsh.Stars == 0 && !wsh.Chased;
+        WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0);
+        float wrFine2 = WantedSim.Shout(wsh);           // неуплата → +1 звезда
+        bool wr6 = wsh.Stars == 2 && MathF.Abs(wrFine2 - 80f) < 0.01f;
+        WantedSim.Flee(wsh);
+        bool wr7 = wsh.Chased && wsh.Stars == 2;        // побег пешком → 2★
+        bool wrdesc = false;
+        for (int i = 0; i < 60; i++)                // ровно 60 с (2★: 30 × 2)
+            wrdesc |= WantedSim.StepHide(wsh, 1f, visible: false);
+        bool wr8 = wrdesc && wsh.Stars == 1 &&          // 2★ → 60 с (30 × 2)
+                   !WantedSim.StepHide(wsh, 29f, false) &&
+                   WantedSim.StepHide(wsh, 1f, false) &&
+                   wsh.Stars == 0;                      // 1★ → 30 с
+        WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0);
+        WantedSim.StepHide(wsh, 20f, false);
+        WantedSim.StepHide(wsh, 5f, visible: true);     // видимость — сброс
+        bool wr9 = !WantedSim.StepHide(wsh, 10f, false) && wsh.Stars == 1;
+        WantedSim.Flee(wsh);
+        var (wrCaught, wrTf) = WantedSim.TryTakeDown(wsh, 500f, 0u);
+        bool wr10 = wrCaught && MathF.Abs(wrTf - 80f) < 0.01f &&
+                    wsh.Stars == 0;                     // настижение (70 %)
+        WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0);
+        WantedSim.Flee(wsh);
+        var (wrCaught2, _) = WantedSim.TryTakeDown(wsh, 500f, 0x00460000u);
+        bool wr11 = !wrCaught2 && wsh.Stars == 2 && wsh.Chased; // упустил — всё при нём
+        Check("Ф17.27: розыск игрока §6.2 — 1★ мелочь (удар; угон — сигнализация 40 %), повтор/потолок 2★ + преследование, окрик 40 ₡×звёзды, неуплата → долг и +1 звезда при окрике, деэскалация 30 с ×2 (2★ 60 с), видимость сбрасывает, задержание 70 %",
+            wr1 && wr2 && wr3 && wrf && wr4 && wr5 && wr6 && wr7 && wr8 &&
+            wr9 && wr10 && wr11 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

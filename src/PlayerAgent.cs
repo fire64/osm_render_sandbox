@@ -422,6 +422,10 @@ public partial class PlayerAgentNode : Node3D
     // LivingCity.StepShopJob (спавн/обслуживание/закрытие); выход по флагу
     public bool ShopDemoQuit;
 
+    // Ф17.27: розыск-демо — игрок пешком, сценарий ведёт
+    // LivingCity.StepWanted (нарушения/окрик/задержание); выход по флагу
+    public bool WantedDemoQuit;
+
     /// <summary>Скорость для HUD: км/ч (в ТС — машины, пешком — своя камера).</summary>
     public float SpeedKmh =>
         InCar ? MathF.Abs(Car?.Speed ?? 0f) * 3.6f : (Cam?.Speed ?? 0f) * 3.6f;
@@ -899,10 +903,14 @@ public partial class PlayerAgentNode : Node3D
             return;
         }
         InCar = true;
+        CarEnterCount++;   // Ф17.27: угон — LivingCity.StepWanted разыгрывает сигнализацию
         Cam.StopMotion();
         Cam.ThirdPerson = true; // из машины всегда 3-е лицо
         GD.Print("[player] сели в ТС: WASD — руль/газ, Space — ручник, F — выйти");
     }
+
+    /// <summary>Сколько раз игрок садился в ТС (Ф17.27: триггер угона).</summary>
+    public int CarEnterCount { get; private set; }
 
     /// <summary>Строка режима для HUD-статуса.</summary>
     public string StatusTag() =>
@@ -922,6 +930,7 @@ public partial class PlayerAgentNode : Node3D
     private double _medQuitT = -1;   // Ф17.24: момент закрытия смены медика
     private double _polQuitT = -1;   // Ф17.25: момент закрытия смены полицейского
     private double _shopQuitT = -1;   // Ф17.26: момент закрытия смены продавца
+    private double _wanQuitT = -1;   // Ф17.27: момент завершения розыск-демо
     private readonly HashSet<string> _demoDone = new();
 
     private void DemoStep(double delta)
@@ -1068,6 +1077,21 @@ public partial class PlayerAgentNode : Node3D
                 if (t >= _shopQuitT + 1.5)
                 {
                     GD.Print("[player] DEMO: смена продавца закрыта, выход");
+                    GetTree().Quit();
+                }
+            }
+            return;
+        }
+        // Ф17.27: розыск-демо (GOR_WANTED_DEMO=1) — игрок пешком, сценарий
+        // нарушений/окрика/задержания ведёт LivingCity.StepWanted
+        if (System.Environment.GetEnvironmentVariable("GOR_WANTED_DEMO") == "1")
+        {
+            if (WantedDemoQuit)
+            {
+                if (_wanQuitT < 0) _wanQuitT = t;
+                if (t >= _wanQuitT + 1.5)
+                {
+                    GD.Print("[player] DEMO: розыск-сценарий завершён, выход");
                     GetTree().Quit();
                 }
             }

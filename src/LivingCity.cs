@@ -3092,6 +3092,21 @@ public static partial class LivingCity
             public bool Queued, Serving;
         }
 
+        // Ф17.27 (v0.112, GDD §6.2): ЛИЧНЫЙ розыск игрока (0–2 звёзды)
+        private PlayerWanted _wanted = new();
+        private PlayerAgentNode _wantedAgent;
+        private int _wantedCarEnters;
+        private float _wantedMetricTimer, _wantedShoutT, _wantedRetryT;
+        private float _wanFine, _wanShoutedAt = -1f;
+        private float _wanDemoT, _wanDemoQuitT;
+        private int _wanDemoPhase;
+        private bool _wanEPrev, _wantedPatrolActive, _wantedShouted;
+        private Vector3 _wantedPatrol;
+        private CanvasLayer _wantedLayer;
+        private Label _wantedLabel;
+        private MeshInstance3D _wantedMark;
+        private string _wantedHint = "";
+
         /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
         /// StepBusJob). Смена стартует сразу (пешком/ТС §8.2), закрывается
         /// [X]; заказы на телефон, забор посылки и доставка у адреса [E]
@@ -4390,6 +4405,281 @@ public static partial class LivingCity
         private void HideShopMark()
         {
             if (_shopMark != null) _shopMark.Visible = false;
+        }
+
+        // ------------------------------------------------------------------
+        // Ф17.27 (v0.112, GDD §6.2): ЛИЧНЫЙ розыск игрока — звёзды 0–2.
+        // Триггеры v1: угон (F на чужом → «сигнализация», шанс 40 %),
+        // неуплата (долг → +1 звезда при окрике); удар — API готов, живой
+        // хук v2. Ответ: виртуальный патруль (v1; интеграция с _emsUnits —
+        // v2) едет к игроку 12 м/с; прибытие < 12 м → окрик (окно 10 с,
+        // [E] — штраф 40 ₡×звёзды); игнор → 2★ преследование, настижение
+        // < 8 м — задержание (70 %, повтор раз в 10 с). Деэскалация — вне
+        // видимости (< 60 м) 30 с ×2^(звёзды-1) (§6.2). HUD: звёзды
+        // «пустые/полные» сверху-справа (§UI). Демо GOR_WANTED_DEMO=1:
+        // синтетические нарушения → окрик → подчинение → окрик → побег →
+        // задержание (долг при пустом кошельке).
+        // ------------------------------------------------------------------
+
+        /// <summary>Шаг личного розыска игрока (Main зовёт рядом с
+        /// StepShopJob). Демо GOR_WANTED_DEMO=1 — автоскрипт и выход.</summary>
+        public void StepWanted(PlayerAgentNode agent, double delta)
+        {
+            if (agent?.Cam == null) return;
+            _wantedAgent = agent;
+            float dt = (float)delta;
+            bool demo = System.Environment.GetEnvironmentVariable(
+                "GOR_WANTED_DEMO") == "1";
+            var w = _wanted;
+            var ppos = new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+
+            // триггер угона: игрок сел в чужое ТС (§7: F на чужом)
+            if (agent.CarEnterCount != _wantedCarEnters)
+            {
+                _wantedCarEnters = agent.CarEnterCount;
+                if (!demo && WantedSim.AddOffense(w, PlayerOffense.Theft,
+                        rollSignal: true, GD.Randi()))
+                    ShowToast("Сигнализация! Угон замечен — розыск ★, патруль выехал");
+                else if (!demo)
+                    ShowToast("Сели в ТС (сигнализация не сработала)");
+            }
+
+            // демо-сценарий: удар → окрик/подчинение → удар → побег → задержание
+            if (demo)
+            {
+                _wanDemoT += dt;
+                if (_wanDemoPhase == 0 && _wanDemoT >= 8f)
+                {
+                    _wanDemoPhase = 1;
+                    WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
+                    ShowToast("[demo] нарушение: удар — розыск ★, патруль выехал");
+                }
+                else if (_wanDemoPhase == 2 && _wanDemoT >= 45f)
+                {
+                    _wanDemoPhase = 3;
+                    WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
+                    ShowToast("[demo] повторное нарушение — розыск ★, патруль выехал");
+                }
+            }
+
+            // патруль: спавн при активном розыске (120 м), движение к игроку
+            if (w.Stars >= 1 && !_wantedPatrolActive)
+            {
+                var ang = (float)GD.RandRange(0.0, System.Math.Tau);
+                var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                var sp = agent.Cam.PedPos + new Vector3(dir.X, 0, dir.Y) * 120f;
+                _wantedPatrol = new Vector3(sp.X,
+                    _wantedAgent?.GroundAt?.Invoke(sp.X, sp.Z)
+                        ?? agent.Cam.PedPos.Y, sp.Z);
+                _wantedPatrolActive = true;
+                _wantedShouted = false;
+                _wanShoutedAt = -1f;
+                _wantedRetryT = 0f;
+                ShowWantedMark(_wantedPatrol);
+            }
+            float dPat = 999f;
+            if (_wantedPatrolActive)
+            {
+                var tp = new Vector2(ppos.X, ppos.Y);
+                var cp = new Vector2(_wantedPatrol.X, _wantedPatrol.Z);
+                dPat = cp.DistanceTo(tp);
+                if (dPat > 1f)
+                {
+                    var dir2 = (tp - cp) / dPat;
+                    _wantedPatrol += new Vector3(dir2.X, 0, dir2.Y) *
+                                     MathF.Min(12f * dt, dPat);
+                }
+                if (_wantedMark != null)
+                {
+                    _wantedMark.Visible = w.Stars >= 1;
+                    if (w.Stars >= 1)
+                        _wantedMark.Position = new Vector3(_wantedPatrol.X,
+                            _wantedPatrol.Y + 5f, _wantedPatrol.Z);
+                }
+            }
+
+            // видимость и деэскалация (§6.2: 30 с ×2^(звёзды-1))
+            bool visible = dPat < 60f;
+            if (WantedSim.StepHide(w, dt, visible))
+                ShowToast($"Розыск тает: звёзд {w.Stars}");
+            if (w.Stars == 0 && _wantedPatrolActive)
+            {
+                _wantedPatrolActive = false;
+                _wantedShouted = false;
+                if (_wantedMark != null) _wantedMark.Visible = false;
+            }
+
+            // окрик: прибыл (< 12 м) и ещё не кричал
+            if (_wantedPatrolActive && w.Stars >= 1 && !_wantedShouted &&
+                dPat < 12f)
+            {
+                _wanFine = WantedSim.Shout(w);
+                _wantedShouted = true;
+                _wantedShoutT = WantedSim.ShoutWindowSec;
+                ShowToast($"ПОЛИЦЕЙСКИЙ: стой! штраф {_wanFine:0} ₡ — " +
+                          $"[E] подчиниться ({WantedSim.ShoutWindowSec:0} с)");
+                GD.Print($"[wan] окрик: звёзд {w.Stars}, штраф {_wanFine:0} ₡, " +
+                         $"долгов {w.UnpaidCount} ({w.UnpaidSum:0} ₡)");
+            }
+
+            // окно подчинения: [E] — штраф; истекло — побег → 2★
+            if (_wantedShouted)
+            {
+                bool eKey = Input.IsKeyPressed(Key.E);
+                bool ePress = eKey && !_wanEPrev;
+                _wanEPrev = eKey;
+                if (_wanShoutedAt < 0f) _wanShoutedAt = 0f;
+                _wanShoutedAt += dt;
+                _wantedShoutT -= dt;
+                if ((ePress && dPat < 15f) ||
+                    (demo && _wanDemoPhase == 1 && _wanShoutedAt >= 3f))
+                {
+                    var (fine, paid) = WantedSim.Comply(w,
+                        EconomySim.PlayerWallet);
+                    if (paid)
+                    {
+                        EconomySim.PlayerWallet -= fine;
+                        ShowToast($"Штраф {fine:0} ₡ оплачен — розыск снят");
+                    }
+                    else
+                        ShowToast($"Неуплата: долг {fine:0} ₡ — при следующей встрече звезда вверх");
+                    GD.Print($"[wan] подчинение: штраф {fine:0} ₡, оплачен {paid}, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                    _wantedShouted = false;
+                    _wanShoutedAt = -1f;
+                    if (demo && _wanDemoPhase == 1) _wanDemoPhase = 2;
+                }
+                else if (_wantedShoutT <= 0f)
+                {
+                    WantedSim.Flee(w);
+                    ShowToast("Побег! Розыск ★★ — преследование");
+                    GD.Print("[wan] побег от окрика → 2★ преследование");
+                    _wantedShouted = false;
+                    _wanShoutedAt = -1f;
+                }
+            }
+
+            // преследование (2★): настижение < 8 м — задержание (70 %,
+            // повтор раз в 10 с)
+            _wantedRetryT -= dt;
+            if (w.Chased && _wantedPatrolActive && dPat < 8f &&
+                _wantedRetryT <= 0f)
+            {
+                _wantedRetryT = 10f;
+                var (caught, fine) = WantedSim.TryTakeDown(w,
+                    EconomySim.PlayerWallet, GD.Randi());
+                if (caught)
+                {
+                    bool paid = EconomySim.PlayerWallet >= fine;
+                    if (paid) EconomySim.PlayerWallet -= fine;
+                    ShowToast(paid
+                        ? $"Задержан! Штраф {fine:0} ₡ оплачен — розыск снят"
+                        : $"Задержан! Штраф {fine:0} ₡ — неуплата в долг ({w.UnpaidSum:0} ₡)");
+                    GD.Print($"[wan] задержание: штраф {fine:0} ₡, оплачен {paid}, " +
+                             $"долг {w.UnpaidSum:0} ₡, кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                    _wantedPatrolActive = false;
+                    _wantedShouted = false;
+                    if (demo && _wanDemoPhase >= 3) _wanDemoPhase = 4;
+                }
+                else
+                {
+                    ShowToast("Патруль упустил — повторная попытка");
+                    GD.Print("[wan] попытка задержания не удалась (70 %)");
+                }
+            }
+
+            // завершение демо-сценария
+            if (demo && _wanDemoPhase == 4)
+            {
+                _wanDemoQuitT += dt;
+                if (_wanDemoQuitT >= 2f)
+                {
+                    _wanDemoPhase = 5;
+                    GD.Print($"[wan-demo] сценарий завершён: нарушений " +
+                             $"{w.OffensesTotal}, задержаний 1, долг {w.UnpaidSum:0} ₡, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                    _wantedAgent.WantedDemoQuit = true;
+                }
+            }
+
+            // HUD: звёзды «пустые/полные» сверху-справа (§UI)
+            string stars = "";
+            for (int i = 0; i < 6; i++) stars += i < w.Stars ? "★" : "☆";
+            _wantedHint = w.Stars > 0 || w.UnpaidCount > 0
+                ? $"РОЗЫСК {stars}" +
+                  (w.Chased ? " · преследование" : "") +
+                  (w.UnpaidCount > 0 ? $" · долг {w.UnpaidSum:0} ₡" : "")
+                : "";
+            UpdateWantedLabel();
+
+            // метрики розыска (GOR_WANTED_METRICS=1, раз в 10 с)
+            _wantedMetricTimer += dt;
+            if (_wantedMetricTimer >= 10f)
+            {
+                _wantedMetricTimer = 0f;
+                if (System.Environment.GetEnvironmentVariable(
+                        "GOR_WANTED_METRICS") == "1")
+                    GD.Print($"[wan-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
+                             $"звёзд {w.Stars}, преследование {w.Chased}, " +
+                             $"до патруля {(dPat < 999f ? dPat : -1):F0} м, " +
+                             $"нарушений {w.OffensesTotal}, долг {w.UnpaidSum:0} ₡, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+            }
+        }
+
+        /// <summary>HUD-звёзды розыска: ленивый Label сверху-справа (§UI).</summary>
+        private void UpdateWantedLabel()
+        {
+            if (_wantedLabel == null)
+            {
+                _wantedLayer = new CanvasLayer { Layer = 6 };
+                _wantedLabel = new Label();
+                var ls = new LabelSettings
+                {
+                    FontSize = 18,
+                    FontColor = new Color(1f, 0.3f, 0.25f),
+                    OutlineSize = 6,
+                    OutlineColor = new Color(0f, 0f, 0f, 0.9f),
+                };
+                _wantedLabel.LabelSettings = ls;
+                _wantedLabel.SetAnchorsAndOffsetsPreset(
+                    Control.LayoutPreset.TopRight);
+                _wantedLabel.OffsetLeft = -300f;
+                _wantedLabel.OffsetTop = 14f;
+                _wantedLabel.OffsetRight = -16f;
+                _wantedLabel.GrowHorizontal = Control.GrowDirection.Begin;
+                _wantedLabel.HorizontalAlignment = HorizontalAlignment.Right;
+                _wantedLayer.AddChild(_wantedLabel);
+                AddChild(_wantedLayer);
+            }
+            _wantedLabel.Text = _wantedHint;
+            _wantedLabel.Visible = _wantedHint.Length > 0;
+        }
+
+        /// <summary>Синий луч-маркер патруля розыска.</summary>
+        private void ShowWantedMark(Vector3 p)
+        {
+            if (_wantedMark == null)
+            {
+                _wantedMark = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh
+                    { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 10f },
+                };
+                var m = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(0.25f, 0.45f, 1f, 0.65f),
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                };
+                m.EmissionEnabled = true;
+                m.Emission = new Color(0.2f, 0.4f, 1f);
+                m.EmissionEnergyMultiplier = 1.8f;
+                _wantedMark.MaterialOverride = m;
+                AddChild(_wantedMark);
+            }
+            _wantedMark.Position = new Vector3(p.X, p.Y + 5f, p.Z);
+            _wantedMark.Visible = true;
         }
 
         /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир
