@@ -3092,19 +3092,22 @@ public static partial class LivingCity
             public bool Queued, Serving;
         }
 
-        // Ф17.27 (v0.112, GDD §6.2): ЛИЧНЫЙ розыск игрока (0–2 звёзды)
+        // Ф17.27-28 (v0.112–v0.113, GDD §6.2): ЛИЧНЫЙ розыск игрока (0–6 звёзд)
         private PlayerWanted _wanted = new();
         private PlayerAgentNode _wantedAgent;
         private int _wantedCarEnters;
         private float _wantedMetricTimer, _wantedShoutT, _wantedRetryT;
         private float _wanFine, _wanShoutedAt = -1f;
-        private float _wanDemoT, _wanDemoQuitT;
-        private int _wanDemoPhase;
-        private bool _wanEPrev, _wantedPatrolActive, _wantedShouted;
-        private Vector3 _wantedPatrol;
+        private float _wanDemoT, _wanDemoQuitT, _wanDemoNextT;
+        private int _wanDemoPhase, _wanDemoOffs;
+        private bool _wanEPrev, _wantedShouted;
+        private readonly List<Vector3> _wantedPatrols = new();
+        private readonly List<MeshInstance3D> _wantedPatrolMarks = new();
+        private readonly List<MeshInstance3D> _wantedSwatMarks = new();
+        private int _wantedPatrolStars = -1, _wantedPoliceN;
+        private float _wantedHoursSkip, _wanSkipTotal;
         private CanvasLayer _wantedLayer;
         private Label _wantedLabel;
-        private MeshInstance3D _wantedMark;
         private string _wantedHint = "";
 
         /// <summary>Ф17.18: шаг смены курьера (Main зовёт рядом с
@@ -4460,57 +4463,48 @@ public static partial class LivingCity
                     WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
                     ShowToast("[demo] повторное нарушение — розыск ★, патруль выехал");
                 }
+                else if (_wanDemoPhase == 4 && _wanDemoT >= _wanDemoNextT)
+                {
+                    // фаза C: серия из 6 нарушений → 6★ (эскалация «повтор»)
+                    WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
+                    _wanDemoOffs++;
+                    ShowToast($"[demo] серия нарушений {_wanDemoOffs}/6 — звёзд {w.Stars}");
+                    if (_wanDemoOffs >= 6) _wanDemoPhase = 5;
+                    else _wanDemoNextT = _wanDemoT + 2f;
+                }
             }
 
-            // патруль: спавн при активном розыске (120 м), движение к игроку
-            if (w.Stars >= 1 && !_wantedPatrolActive)
+            // патрули §6.2: состав по звёздам (EmsSim.PoliceUnitsFor —
+            // 2/2/2/6/8/12 юнитов; 5–6★ + спецподразделение SwatUnitsFor)
+            if (w.Stars != _wantedPatrolStars)
             {
-                var ang = (float)GD.RandRange(0.0, System.Math.Tau);
-                var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
-                var sp = agent.Cam.PedPos + new Vector3(dir.X, 0, dir.Y) * 120f;
-                _wantedPatrol = new Vector3(sp.X,
-                    _wantedAgent?.GroundAt?.Invoke(sp.X, sp.Z)
-                        ?? agent.Cam.PedPos.Y, sp.Z);
-                _wantedPatrolActive = true;
-                _wantedShouted = false;
-                _wanShoutedAt = -1f;
-                _wantedRetryT = 0f;
-                ShowWantedMark(_wantedPatrol);
+                _wantedPatrolStars = w.Stars;
+                RebuildWantedPatrols(agent, w.Stars);
             }
             float dPat = 999f;
-            if (_wantedPatrolActive)
+            for (int i = 0; i < _wantedPatrols.Count; i++)
             {
+                var pt = _wantedPatrols[i];
                 var tp = new Vector2(ppos.X, ppos.Y);
-                var cp = new Vector2(_wantedPatrol.X, _wantedPatrol.Z);
-                dPat = cp.DistanceTo(tp);
-                if (dPat > 1f)
+                var cp = new Vector2(pt.X, pt.Z);
+                float d = cp.DistanceTo(tp);
+                if (d < dPat) dPat = d;
+                if (d > 1f)
                 {
-                    var dir2 = (tp - cp) / dPat;
-                    _wantedPatrol += new Vector3(dir2.X, 0, dir2.Y) *
-                                     MathF.Min(12f * dt, dPat);
-                }
-                if (_wantedMark != null)
-                {
-                    _wantedMark.Visible = w.Stars >= 1;
-                    if (w.Stars >= 1)
-                        _wantedMark.Position = new Vector3(_wantedPatrol.X,
-                            _wantedPatrol.Y + 5f, _wantedPatrol.Z);
+                    var dir2 = (tp - cp) / d;
+                    var np = cp + dir2 * MathF.Min(12f * dt, d);
+                    _wantedPatrols[i] = new Vector3(np.X, pt.Y, np.Y);
                 }
             }
+            UpdateWantedMarks(w.Stars >= 1);
 
             // видимость и деэскалация (§6.2: 30 с ×2^(звёзды-1))
             bool visible = dPat < 60f;
             if (WantedSim.StepHide(w, dt, visible))
                 ShowToast($"Розыск тает: звёзд {w.Stars}");
-            if (w.Stars == 0 && _wantedPatrolActive)
-            {
-                _wantedPatrolActive = false;
-                _wantedShouted = false;
-                if (_wantedMark != null) _wantedMark.Visible = false;
-            }
 
-            // окрик: прибыл (< 12 м) и ещё не кричал
-            if (_wantedPatrolActive && w.Stars >= 1 && !_wantedShouted &&
+            // окрик: ближайший патруль прибыл (< 12 м) и ещё не кричал
+            if (_wantedPatrols.Count > 0 && w.Stars >= 1 && !_wantedShouted &&
                 dPat < 12f)
             {
                 _wanFine = WantedSim.Shout(w);
@@ -4559,45 +4553,97 @@ public static partial class LivingCity
                 }
             }
 
-            // преследование (2★): настижение < 8 м — задержание (70 %,
-            // повтор раз в 10 с)
+            // преследование (≥2★): настижение < 8 м — задержание
+            // (шанс по звёздам 50/70/90/95 %, повтор раз в 10 с)
             _wantedRetryT -= dt;
-            if (w.Chased && _wantedPatrolActive && dPat < 8f &&
+            if (w.Chased && _wantedPatrols.Count > 0 && dPat < 8f &&
                 _wantedRetryT <= 0f)
             {
                 _wantedRetryT = 10f;
-                var (caught, fine) = WantedSim.TryTakeDown(w,
+                var (caught, fine, conf, skip) = WantedSim.TryTakeDown(w,
                     EconomySim.PlayerWallet, GD.Randi());
                 if (caught)
                 {
                     bool paid = EconomySim.PlayerWallet >= fine;
                     if (paid) EconomySim.PlayerWallet -= fine;
-                    ShowToast(paid
-                        ? $"Задержан! Штраф {fine:0} ₡ оплачен — розыск снят"
-                        : $"Задержан! Штраф {fine:0} ₡ — неуплата в долг ({w.UnpaidSum:0} ₡)");
-                    GD.Print($"[wan] задержание: штраф {fine:0} ₡, оплачен {paid}, " +
-                             $"долг {w.UnpaidSum:0} ₡, кошелёк {EconomySim.PlayerWallet:0.0} ₡");
-                    _wantedPatrolActive = false;
+                    if (conf)
+                    {
+                        // §6.2 «задержание»: конфискация угнанного + участок
+                        // (amenity=police) — телепорт с пропуском часов
+                        if (agent.InCar)
+                        {
+                            agent.ToggleCar();
+                            if (agent.Car != null)
+                            {
+                                var angC = (float)GD.RandRange(0.0,
+                                    System.Math.Tau);
+                                agent.Car.Pos = new Vector2(
+                                    ppos.X + MathF.Cos(angC) * 400f,
+                                    ppos.Y + MathF.Sin(angC) * 400f);
+                                agent.Car.Speed = 0f;
+                            }
+                        }
+                        EmsSim.ConfiscationsTotal++;
+                        if (skip > 0f)
+                        {
+                            _wantedHoursSkip += skip;
+                            _wanSkipTotal += skip;
+                        }
+                        var st = NearestPoliceStation(ppos);
+                        if (st.HasValue)
+                        {
+                            float gy = _wantedAgent?.GroundAt?.Invoke(
+                                st.Value.X, st.Value.Z)
+                                ?? agent.Cam.PedPos.Y;
+                            agent.Cam.SetPedestrianAt(new Vector3(
+                                st.Value.X, gy + 1.7f, st.Value.Z));
+                        }
+                        ShowToast($"Задержан! Конфискация ТС, участок — пропущено {skip:0} ч");
+                        GD.Print($"[wan] задержание: штраф {fine:0} ₡, оплачен {paid}, " +
+                                 $"конфискация ТС, участок {(st.HasValue ? "есть" : "нет в данных")}, " +
+                                 $"пропуск {skip:0} ч, долг {w.UnpaidSum:0} ₡, " +
+                                 $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                    }
+                    else
+                    {
+                        ShowToast(paid
+                            ? $"Задержан! Штраф {fine:0} ₡ оплачен — розыск снят"
+                            : $"Задержан! Штраф {fine:0} ₡ — неуплата в долг ({w.UnpaidSum:0} ₡)");
+                        GD.Print($"[wan] задержание: штраф {fine:0} ₡, оплачен {paid}, " +
+                                 $"долг {w.UnpaidSum:0} ₡, кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                    }
+                    RebuildWantedPatrols(agent, 0);
+                    _wantedPatrolStars = 0;
                     _wantedShouted = false;
-                    if (demo && _wanDemoPhase >= 3) _wanDemoPhase = 4;
+                    if (demo)
+                    {
+                        if (_wanDemoPhase == 3)
+                        {
+                            _wanDemoPhase = 4;
+                            _wanDemoNextT = _wanDemoT + 3f;
+                            _wanDemoOffs = 0;
+                        }
+                        else if (_wanDemoPhase >= 5) _wanDemoPhase = 6;
+                    }
                 }
                 else
                 {
                     ShowToast("Патруль упустил — повторная попытка");
-                    GD.Print("[wan] попытка задержания не удалась (70 %)");
+                    GD.Print("[wan] попытка задержания не удалась (" +
+                             $"{WantedSim.TakedownChanceFor(Math.Max(w.Stars, 1))} %)");
                 }
             }
 
-            // завершение демо-сценария
-            if (demo && _wanDemoPhase == 4)
+            // завершение демо-сценария (после финального ареста 6★)
+            if (demo && _wanDemoPhase == 6)
             {
                 _wanDemoQuitT += dt;
                 if (_wanDemoQuitT >= 2f)
                 {
-                    _wanDemoPhase = 5;
+                    _wanDemoPhase = 7;
                     GD.Print($"[wan-demo] сценарий завершён: нарушений " +
-                             $"{w.OffensesTotal}, задержаний 1, долг {w.UnpaidSum:0} ₡, " +
-                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                             $"{w.OffensesTotal}, задержаний 2, долг {w.UnpaidSum:0} ₡, " +
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, пропущено {_wanSkipTotal:0} ч");
                     _wantedAgent.WantedDemoQuit = true;
                 }
             }
@@ -4607,6 +4653,7 @@ public static partial class LivingCity
             for (int i = 0; i < 6; i++) stars += i < w.Stars ? "★" : "☆";
             _wantedHint = w.Stars > 0 || w.UnpaidCount > 0
                 ? $"РОЗЫСК {stars}" +
+                  (w.Stars >= 5 ? " · SWAT" : "") +
                   (w.Chased ? " · преследование" : "") +
                   (w.UnpaidCount > 0 ? $" · долг {w.UnpaidSum:0} ₡" : "")
                 : "";
@@ -4620,10 +4667,13 @@ public static partial class LivingCity
                 if (System.Environment.GetEnvironmentVariable(
                         "GOR_WANTED_METRICS") == "1")
                     GD.Print($"[wan-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
-                             $"звёзд {w.Stars}, преследование {w.Chased}, " +
+                             $"звёзд {w.Stars}, юнитов {_wantedPatrols.Count} " +
+                             $"(SWAT {EmsSim.SwatUnitsFor(w.Stars)}), " +
+                             $"преследование {w.Chased}, " +
                              $"до патруля {(dPat < 999f ? dPat : -1):F0} м, " +
                              $"нарушений {w.OffensesTotal}, долг {w.UnpaidSum:0} ₡, " +
-                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡");
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
+                             $"пропущено {_wanSkipTotal:0} ч");
             }
         }
 
@@ -4656,30 +4706,113 @@ public static partial class LivingCity
             _wantedLabel.Visible = _wantedHint.Length > 0;
         }
 
-        /// <summary>Синий луч-маркер патруля розыска.</summary>
-        private void ShowWantedMark(Vector3 p)
+        /// <summary>Пересборка патрулей розыска по звёздам (Ф17.28, §6.2):
+        /// спавн вокруг игрока в 90–150 м — PoliceUnitsFor синих лучей
+        /// (патруль) + SwatUnitsFor красных (спецподразделение 5–6★);
+        /// 0★ — очистка.</summary>
+        private void RebuildWantedPatrols(PlayerAgentNode agent, int stars)
         {
-            if (_wantedMark == null)
+            _wantedPatrols.Clear();
+            _wantedShouted = false;
+            _wanShoutedAt = -1f;
+            _wantedRetryT = 0f;
+            int nP = stars >= 1 ? EmsSim.PoliceUnitsFor(stars) : 0;
+            int nS = stars >= 5 ? EmsSim.SwatUnitsFor(stars) : 0;
+            _wantedPoliceN = nP;
+            for (int i = 0; i < nP + nS; i++)
             {
-                _wantedMark = new MeshInstance3D
+                var ang = (float)GD.RandRange(0.0, System.Math.Tau);
+                var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                var sp = agent.Cam.PedPos +
+                         new Vector3(dir.X, 0, dir.Y) * (90f + (i % 5) * 15f);
+                _wantedPatrols.Add(new Vector3(sp.X,
+                    _wantedAgent?.GroundAt?.Invoke(sp.X, sp.Z)
+                        ?? agent.Cam.PedPos.Y, sp.Z));
+            }
+            EnsureWantedMarks(_wantedPatrolMarks, nP, police: true);
+            EnsureWantedMarks(_wantedSwatMarks, nS, police: false);
+            UpdateWantedMarks(stars >= 1);
+        }
+
+        /// <summary>Лучи-маркеры патрулей: ленивое создание до n штук.</summary>
+        private void EnsureWantedMarks(List<MeshInstance3D> list, int n,
+            bool police)
+        {
+            while (list.Count < n)
+            {
+                var mk = new MeshInstance3D
                 {
                     Mesh = new CylinderMesh
                     { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 10f },
                 };
                 var m = new StandardMaterial3D
                 {
-                    AlbedoColor = new Color(0.25f, 0.45f, 1f, 0.65f),
+                    AlbedoColor = police
+                        ? new Color(0.25f, 0.45f, 1f, 0.65f)
+                        : new Color(1f, 0.15f, 0.1f, 0.75f),
                     Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                     ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 };
                 m.EmissionEnabled = true;
-                m.Emission = new Color(0.2f, 0.4f, 1f);
-                m.EmissionEnergyMultiplier = 1.8f;
-                _wantedMark.MaterialOverride = m;
-                AddChild(_wantedMark);
+                m.Emission = police ? new Color(0.2f, 0.4f, 1f)
+                                    : new Color(1f, 0.1f, 0.05f);
+                m.EmissionEnergyMultiplier = 2f;
+                mk.MaterialOverride = m;
+                mk.Visible = false;
+                AddChild(mk);
+                list.Add(mk);
             }
-            _wantedMark.Position = new Vector3(p.X, p.Y + 5f, p.Z);
-            _wantedMark.Visible = true;
+        }
+
+        /// <summary>Позиции/видимость лучей по текущим патрулям: синие —
+        /// первые _wantedPoliceN позиций, красные (SWAT) — остальные.</summary>
+        private void UpdateWantedMarks(bool show)
+        {
+            for (int i = 0; i < _wantedPatrolMarks.Count; i++)
+            {
+                bool vis = show && i < _wantedPoliceN &&
+                           i < _wantedPatrols.Count;
+                _wantedPatrolMarks[i].Visible = vis;
+                if (vis)
+                    _wantedPatrolMarks[i].Position = new Vector3(
+                        _wantedPatrols[i].X, _wantedPatrols[i].Y + 5f,
+                        _wantedPatrols[i].Z);
+            }
+            for (int i = 0; i < _wantedSwatMarks.Count; i++)
+            {
+                int pi = _wantedPoliceN + i;
+                bool vis = show && pi < _wantedPatrols.Count;
+                _wantedSwatMarks[i].Visible = vis;
+                if (vis)
+                    _wantedSwatMarks[i].Position = new Vector3(
+                        _wantedPatrols[pi].X, _wantedPatrols[pi].Y + 5f,
+                        _wantedPatrols[pi].Z);
+            }
+        }
+
+        /// <summary>Ближайший участок amenity=police (Ф17.28, GDD §6.2
+        /// «участок: штраф + конфискация + время (телепорт с пропуском
+        /// часов)»); null — участков нет в данных города.</summary>
+        private Vector3? NearestPoliceStation(Vector2 pp)
+        {
+            Vector3? best = null;
+            float bd = float.MaxValue;
+            foreach (var p in OsmMeshBuilder.PoliceStations)
+            {
+                float d = new Vector2(p.X, p.Z).DistanceTo(pp);
+                if (d < bd) { bd = d; best = p; }
+            }
+            return best;
+        }
+
+        /// <summary>Забрать накопленный пропуск часов (арест 4–6★ →
+        /// участок, §6.2); Main применяет к _daytimeHour — авторитетный
+        /// источник времени города (перезаписывает CityHours).</summary>
+        public float TakeWantedTimeSkip()
+        {
+            float s = _wantedHoursSkip;
+            _wantedHoursSkip = 0f;
+            return s;
         }
 
         /// <summary>Ф17.19: 3D-пассажир смены таксиста (§4.5 — пассажир

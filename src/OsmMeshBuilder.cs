@@ -407,6 +407,12 @@ void fragment() {
     /// привязка к позиции (§7.1.4), Label — человекочитаемое имя.</summary>
     public static List<(string Kind, string Label, Godot.Vector3 Pos)> Interactables = new();
 
+    /// <summary>Ф17.28 (v0.113, GDD §6.2 «участок (amenity=police):
+    /// штраф + конфискация угнанного + время (телепорт с пропуском
+    /// часов)») — места задержания: телепорт игрока при аресте 4–6★.
+    /// Не интераблы (без [E]-меню), отдельный реестр позиций.</summary>
+    public static List<Godot.Vector3> PoliceStations = new();
+
     /// <summary>Человекочитаемое имя типа магазина (shop=…).</summary>
     public static string ShopLabel(string shopTag) => shopTag switch
     {
@@ -2529,6 +2535,10 @@ void fragment() {
             else if (n.Tags.TryGetValue("amenity", out string amI8) && amI8 == "atm")
                 Interactables.Add(("atm", "Банкомат",
                     new Godot.Vector3((float)nx, 0f, (float)nz)));
+            // Ф17.28 (v0.113): участки полиции — реестр для розыска §6.2
+            if (n.Tags.TryGetValue("amenity", out string amPol) &&
+                amPol == "police")
+                PoliceStations.Add(new Godot.Vector3((float)nx, 0f, (float)nz));
             if (LivingCity.Enabled && n.Tags.GetValueOrDefault("highway") is "traffic_signals" or "stop")
             {
                 stopNodes.Add(new Vector3((float)nx, 0f, (float)nz));

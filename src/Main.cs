@@ -1940,6 +1940,15 @@ public partial class Main : Node3D
             _livingCity.StepPoliceJob(_agent, delta);   // Ф17.25: смена полицейского
             _livingCity.StepShopJob(_agent, delta);   // Ф17.26: смена продавца
             _livingCity.StepWanted(_agent, delta);   // Ф17.27: розыск игрока
+            // Ф17.28: арест 4–6★ → участок — пропуск часов к авторитетному
+            // источнику времени (Main._daytimeHour перезаписывает CityHours)
+            float wanSkip = _livingCity.TakeWantedTimeSkip();
+            if (wanSkip > 0f)
+            {
+                _daytimeHour = ((_daytimeHour + wanSkip) % 24f + 24f) % 24f;
+                GD.Print($"[wan] участок: пропущено {wanSkip:0} игровых ч → " +
+                         $"{_daytimeHour:F1} ч");
+            }
         }
 
         if (!_fly || _gridRef == null || _camera == null || GetTree().Paused)
@@ -6221,13 +6230,13 @@ public partial class Main : Node3D
                    wsh.Stars == 1;
         bool wr3 = WantedSim.AddOffense(wsh, PlayerOffense.Theft, true, 0u) &&
                    wsh.Stars == 2 && wsh.Chased;        // сигнал сработала → 2★
-        bool wrf = !WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0) &&
-                   wsh.Stars == 2;                      // потолок v1
-        float wrFine1 = WantedSim.Shout(wsh);           // окрик при 2★
-        bool wr4 = MathF.Abs(wrFine1 - 80f) < 0.01f;    // 40 ₡ × 2
+        bool wrf = WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0) &&
+                   wsh.Stars == 3 && wsh.Chased;        // повтор → +1 звезда (v2)
+        float wrFine1 = WantedSim.Shout(wsh);           // окрик при 3★
+        bool wr4 = MathF.Abs(wrFine1 - 120f) < 0.01f;   // 40 ₡ × 3
         var (wrCf, wrPaid1) = WantedSim.Comply(wsh, 0f); // кошелёк пуст → долг
         bool wr5 = !wrPaid1 && wsh.UnpaidCount == 1 &&
-                   MathF.Abs(wsh.UnpaidSum - 80f) < 0.01f &&
+                   MathF.Abs(wsh.UnpaidSum - 120f) < 0.01f &&
                    wsh.Stars == 0 && !wsh.Chased;
         WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0);
         float wrFine2 = WantedSim.Shout(wsh);           // неуплата → +1 звезда
@@ -6246,16 +6255,67 @@ public partial class Main : Node3D
         WantedSim.StepHide(wsh, 5f, visible: true);     // видимость — сброс
         bool wr9 = !WantedSim.StepHide(wsh, 10f, false) && wsh.Stars == 1;
         WantedSim.Flee(wsh);
-        var (wrCaught, wrTf) = WantedSim.TryTakeDown(wsh, 500f, 0u);
+        var (wrCaught, wrTf, wrConf0, wrSkip0) =
+            WantedSim.TryTakeDown(wsh, 500f, 0u);
         bool wr10 = wrCaught && MathF.Abs(wrTf - 80f) < 0.01f &&
-                    wsh.Stars == 0;                     // настижение (70 %)
+                    !wrConf0 && MathF.Abs(wrSkip0) < 0.01f &&
+                    wsh.Stars == 0;                     // настижение 2★ (70 %)
         WantedSim.AddOffense(wsh, PlayerOffense.Hit, false, 0);
         WantedSim.Flee(wsh);
-        var (wrCaught2, _) = WantedSim.TryTakeDown(wsh, 500f, 0x00460000u);
+        var (wrCaught2, _, _, _) =
+            WantedSim.TryTakeDown(wsh, 500f, 0x00460000u);
         bool wr11 = !wrCaught2 && wsh.Stars == 2 && wsh.Chased; // упустил — всё при нём
-        Check("Ф17.27: розыск игрока §6.2 — 1★ мелочь (удар; угон — сигнализация 40 %), повтор/потолок 2★ + преследование, окрик 40 ₡×звёзды, неуплата → долг и +1 звезда при окрике, деэскалация 30 с ×2 (2★ 60 с), видимость сбрасывает, задержание 70 %",
+        Check("Ф17.27: розыск игрока §6.2 — 1★ мелочь (удар; угон — сигнализация 40 %), повтор → +1 звезда (3★) + преследование, окрик 40 ₡×звёзды, неуплата → долг и +1 звезда при окрике, деэскалация 30 с ×2 (2★ 60 с), видимость сбрасывает, задержание 70 % (2★)",
             wr1 && wr2 && wr3 && wrf && wr4 && wr5 && wr6 && wr7 && wr8 &&
             wr9 && wr10 && wr11 ? 1 : 0, 1, 0.1);
+
+        // Ф17.28 (v0.113): лестница 3–6★ — состав юнитов §6.2, штраф
+        // 150 ₡×звёзды (4–6★), шанс задержания 50/70/90/95 %, арест 4★ →
+        // конфискация ТС + пропуск 2 ч (участок amenity=police)
+        var wv2 = new PlayerWanted();
+        bool wvLad = false;
+        for (int i = 1; i <= 6; i++)
+            wvLad |= WantedSim.AddOffense(wv2, PlayerOffense.Hit,
+                        false, 0) && wv2.Stars == i;    // лестница 1→6★
+        bool wvCeil = !WantedSim.AddOffense(wv2, PlayerOffense.Hit,
+                        false, 0) && wv2.Stars == 6 && wv2.Chased; // потолок 6★
+        bool wvUnits = EmsSim.PoliceUnitsFor(3) == 2 &&
+                       EmsSim.PoliceUnitsFor(4) == 6 &&
+                       EmsSim.PoliceUnitsFor(5) == 8 &&
+                       EmsSim.PoliceUnitsFor(6) == 12 &&
+                       EmsSim.SwatUnitsFor(4) == 0 &&
+                       EmsSim.SwatUnitsFor(5) == 2 &&
+                       EmsSim.SwatUnitsFor(6) == 4;     // состав юнитов §6.2
+        bool wvScales = MathF.Abs(WantedSim.FineFor(1) - 40f) < 0.01f &&
+                        MathF.Abs(WantedSim.FineFor(3) - 120f) < 0.01f &&
+                        MathF.Abs(WantedSim.FineFor(4) - 600f) < 0.01f &&
+                        MathF.Abs(WantedSim.FineFor(6) - 900f) < 0.01f &&
+                        WantedSim.TakedownChanceFor(1) == 50 &&
+                        WantedSim.TakedownChanceFor(2) == 70 &&
+                        WantedSim.TakedownChanceFor(3) == 90 &&
+                        WantedSim.TakedownChanceFor(4) == 95 &&
+                        WantedSim.TakedownChanceFor(6) == 95; // шкалы
+        var wv4 = new PlayerWanted();
+        for (int i = 0; i < 4; i++)
+            WantedSim.AddOffense(wv4, PlayerOffense.Hit, false, 0);
+        WantedSim.Flee(wv4);
+        var (wvC4, wvFine4, wvConf4, wvSkip4) =
+            WantedSim.TryTakeDown(wv4, 10000f, 0u);     // 4★: 95 %, rng 0
+        bool wvA4 = wvC4 && MathF.Abs(wvFine4 - 600f) < 0.01f &&
+                    wvConf4 && MathF.Abs(wvSkip4 - 2f) < 0.01f &&
+                    wv4.Stars == 0;                     // конфискация + 2 ч
+        var wv3 = new PlayerWanted();
+        for (int i = 0; i < 3; i++)
+            WantedSim.AddOffense(wv3, PlayerOffense.Hit, false, 0);
+        WantedSim.Flee(wv3);
+        var (_, wvFine3, wvConf3, wvSkip3) =
+            WantedSim.TryTakeDown(wv3, 10000f, 0u);
+        bool wvA3 = MathF.Abs(wvFine3 - 120f) < 0.01f && !wvConf3 &&
+                    MathF.Abs(wvSkip3) < 0.01f;         // 3★ — без конфискации
+        bool wvD6 = MathF.Abs(EmsSim.DesescalateSeconds(6) - 960f) < 0.01f;
+        Check("Ф17.28: розыск v2 §6.2 — лестница 0–6★ (повтор +1, потолок 6★), юниты PoliceUnitsFor 2/6/8/12 + SWAT 5–6★, штраф 40×/150× ₡, задержание 50/70/90/95 %, арест 4★ → конфискация ТС + пропуск 2 ч (участок), 3★ — без, деэскалация 6★ 960 с",
+            wvLad && wvCeil && wvUnits && wvScales && wvA4 && wvA3 &&
+            wvD6 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
