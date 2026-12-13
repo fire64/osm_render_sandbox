@@ -32,7 +32,7 @@ public sealed class PlayerWanted
 }
 
 /// <summary>Нарушения игрока (§6.2 «мелочь»); живой хук v1 — Theft.</summary>
-public enum PlayerOffense { Hit = 0, Theft = 1, Unpaid = 2 }
+public enum PlayerOffense { Hit = 0, Theft = 1, Unpaid = 2, Crash = 3 }
 
 public static class WantedSim
 {
@@ -110,6 +110,25 @@ public static class WantedSim
         w.Chased = true;
         w.HideT = 0.0;
     }
+
+    /// <summary>Ф17.30 (v0.115, §6.2 v4 «сон дома — сброс до 0»): ночёвка
+    /// дома снимает розыск полностью, но не под носом у полиции — при
+    /// активном преследовании сон недоступен. Возвращает пропускаемые
+    /// игровые часы (ночь ≈ 8 ч); 0 — сон сейчас невозможен.</summary>
+    public static float SleepHome(PlayerWanted w)
+    {
+        if (w.Chased || w.Stars == 0) return 0f;
+        w.Stars = 0;
+        w.Chased = false;
+        w.HideT = 0.0;
+        return 8f;
+    }
+
+    /// <summary>Ф17.30: ДТП с побегом — нарушение, если удар пришёлся на
+    /// ходу (скорость игрока > 10 м/с ≈ 36 км/ч); лёгкий тычок при
+    /// парковке/пробке — не нарушение (§6.2 «ДТП с побегом»).</summary>
+    public static bool CrashIsOffense(float playerSpeedMps)
+        => playerSpeedMps > 10f;
 
     /// <summary>Задержание при настижении: шанс TakedownChanceFor
     /// (шкала EmsSim). При успехе — штраф (платёжеспособен → списан,

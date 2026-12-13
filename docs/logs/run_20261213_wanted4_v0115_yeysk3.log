@@ -1,0 +1,255 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+WARNING: Could not set V-Sync mode, as changing V-Sync mode is not supported by the graphics driver.
+     at: set_use_vsync (platform/linuxbsd/x11/gl_manager_x11.cpp:372)
+OpenGL API 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 - Compatibility - Using Device: Mesa - llvmpipe (LLVM 19.1.7, 256 bits)
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5205:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5205:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5205:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5728:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) Unknown PCM default
+ERROR: Condition "status < 0" is true. Returning: ERR_CANT_OPEN
+   at: init_output_device (drivers/alsa/audio_driver_alsa.cpp:97)
+WARNING: All audio drivers failed, falling back to the dummy driver.
+     at: initialize (servers/audio/audio_server.cpp:258)
+
+=== godot_osm_render :: Этап 2: ландшафт + спутник + OSM-данные (здания/дороги) ===
+Engine: 4.7.2-stable (official)
+Центр: 46.737291N 38.288904E | terrain z13 r0 | спутник z15 | mesh 257 | texture 1024 | hScale 1 | OSM: auto
+[clouds] 9 кучевых облаков
+[tokens] GOR_TERRAIN != satellite — продолжаем без токенов Mapbox
+[tokens] GOR_TERRAIN != satellite — продолжаем без токенов Mapbox
+[3] bbox: N 46.73986, S 46.70974, W 38.27637, E 38.32031
+[1-2] плоский рельеф (GOR_TERRAIN=flat): 257x257, шаг 13.1 м, высоты 0..0 м — Mapbox не нужен
+[4-5] терраин: тайловая трава (GOR_TERRAIN=flat), спутник пропущен
+[6] меш: 66049 вершин, 131072 треугольников (25 мс) [arrays]
+[chk] badVerts=0 badNorms=0 badUvs=0 n=257 surface_aabb=(3352.6848, 1E-05, 3352.6848)
+[dbg] surface_count=1 aabb_pos=(0, 0, 0) aabb_size=(3352.6848, 1E-05, 3352.6848)
+[OsmLoader] overpass-api.de не удался: Network is unreachable (overpass-api.de:443)
+[OsmLoader] overpass.kumi.systems не удался: HTTP 429
+[OsmLoader] overpass.private.coffee не удался: HTTP 429
+[OsmLoader] overpass.osm.jp не удался: Name or service not known (overpass.osm.jp:443)
+[OsmLoader] кэш записан: /home/z/my-project/godot_osm_render/.cache/tiles/osm/osm_s46.7097_w38.2764_n46.7399_e38.3203.json
+[dedup] корпусов-дублей поверх building:part убрано: путей 23, отношений 0
+[7] OSM: 32732 узлов, 7972 путей, 53 отношений, источник osmapi за 8150 мс
+[7] зданий:4383 дорог:974 (footway:489 service:367 residential:58 steps:25 tertiary:18 path:5 pedestrian:4 unclassified:3) водотоков:20 ж-д:56 landuse:230 natural:135 leisure:87 amenity:76 barrier:1857 тегированных узлов:3041
+[bld] nodes 20000/32732 t=3270 мс
+[power] опор 0 OSM + 0 уличных, пролётов 0
+[dbg] accs: bld=1374096 roads=291828 bar=424422 water=2769 land=9981
+[traffic-sim] v1: узлов 14 (сигнальных 2), звеньев 40, запретов манёвров 2, машин 135
+[ems] юниты 5 (полиция 2, скорая 1, пожарная 1, спецназ 0, эвакуатор 1) — розыск 0★: блок-постов 0, деэскалация через 30 с — GOR_EMS_METRICS=1: метрики
+[city-residents] v1: зданий 1003, домохозяйств 119, квартир 2718, жителей 80 (население ~97 тыс), узлов графа 5238, переходов 290, остановок 28, линий ОТ 3, старт CityHours=15.00 (GOR_DAYTIME=—)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:2000)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:5432)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1270)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:765)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:545)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:2000)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:5432)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1270)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:765)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:545)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:2000)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:5432)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1270)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:765)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:545)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:2000)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:5432)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1270)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:765)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:545)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+ERROR: Condition "!is_inside_tree()" is true. Returning: Transform3D()
+   at: get_global_transform (scene/3d/node_3d.cpp:649)
+   C# backtrace (most recent call first):
+       [0] void Godot.NativeCalls.godot_icall_1_205(nint, nint, Godot.Vector3*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/NativeCalls.cs:1817)
+       [1] void Godot.Node3D.SetGlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:558)
+       [2] void Godot.Node3D.set_GlobalPosition(Godot.Vector3) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Generated/GodotObjects/Node3D.cs:246)
+       [3] void LivingCity+LivingCityNode.StepEms(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:2000)
+       [4] void LivingCity+LivingCityNode.Step(float) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:5432)
+       [5] void LivingCity+LivingCityNode.Initialize(GodotOsmRender.OsmMeshBuilder+Result, bool) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:1270)
+       [6] LivingCity+LivingCityNode LivingCity.Mount(GodotOsmRender.OsmMeshBuilder+Result, Godot.Node, bool, double) (/home/z/my-project/godot_osm_render/src/LivingCity.cs:765)
+       [7] void GodotOsmRender.Main+<RunAsync>d__111.MoveNext() (/home/z/my-project/godot_osm_render/src/Main.cs:545)
+       [8] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [9] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext(System.Threading.Thread)
+       [10] void Godot.GodotSynchronizationContext.ExecutePendingContinuations() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotSynchronizationContext.cs:51)
+       [11] void Godot.GodotTaskScheduler.Activate() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GodotTaskScheduler.cs:76)
+       [12] void Godot.Bridge.ScriptManagerBridge.FrameCallback() (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ScriptManagerBridge.cs:84)
+[living] авто:135 автоб:27 тролл:0 трамв:0 реч:1 пеш:350 | колеса:1 краны:14 маяки:2
+[cam] пешеход вкл (клавиша N/GOR_PED): посадка y=1.9 (глаза 1.7 м над рельефом)
+[player] житель включён: контуров 4205, рёбер 21339; машина (917,368)
+[nilog] notimplemented.txt: 22 записей -> /home/z/my-project/godot_osm_render/screenshots/notimplemented.txt
+[nilog] дубль -> /home/z/my-project/godot_osm_render/notimplemented.txt
+[8] OSM-меши: зданий:4310 дорог:963 вода:40 фонари-lit:777  окна-ряды:15267 ландшафт:202 барьеры:2003 | мультиполигонов:13 мостов:18 тоннелей-пропущено:0 обрезано частичных:52 отброшено:0 разомкнутых колец:0 вода-скипнуто:0 фолбэков-трианг:14 жд:56 аэро:0 парковок:23 море:5 порт:47 ёмк:19 power:9 спец:81 POI:2567 (деревья:963, инвентарь площадок:48) навесы:172 знаки-ограничений:11 (скипнуто:4) лежачих:4 (скипнуто:0) площади:6, вершин OSM-мешей:2103096 | инстансов-пропов:3446 (88 групп) | ПГ-люк:29 такт:11 остр:0 seamark:0 | цоколь:21667 горящих окон:12389 фото-окон:18258 витрин:1767 пена:0 за 5333 мс
+[rooflog] итог: оформлено 2456, плоских с формой 0; детальный журнал: GOR_ROOF_LOG=1
+[9] подписи: place 0 + POI 0 + улиц 0 + адресных 996 + вывесок 240 за 67 мс
+[spawn] точка 46.737291,38.288904 → мир (956.5, 286.1), обратное: 46.737291,38.288904
+[9c] дым труб: эмиттеров 11
+[stream] стример готов: z13 старт (4967,2890)..(4967,2890), тайл 3353 м, margin 0.35, keepRadius 1, maxTiles 6
+[fly] свободная камера включена: pos=(956.46106, 1.7, 286.05334) fwd=(-0, -0, -1)
+[pick] пикер: 12478 объектов, источников 7, размеры: 1374096,291828,2769,9981,424422,158400,0
+[pick] валидация: 12478 записей согласованы с источниками
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 2, активно: 1/6)
+[player] DEMO: старт последовательности приёмки
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[stream] старт подгрузки тайла z13 (4966,2890) (очередь: 1, активно: 1/6)
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[TileFetcher/terrain] FAIL 13/4966/2890: HTTP 401
+[stream] старт подгрузки тайла z13 (4966,2889) (очередь: 0, активно: 1/6)
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[player] DEMO: старт последовательности приёмки
+[TileFetcher/terrain] FAIL 13/4966/2889: HTTP 401
+[player] DEMO: кадр 1-е лицо
+[shot] ручной скриншот: /home/z/my-project/godot_osm_render/screenshots/manual_20261213_231721.png
+[shot] /home/z/my-project/godot_osm_render/screenshots/manual_20261213_231721.png 1280x720
+[player] DEMO: кадр 3-е лицо
+[shot] ручной скриншот: /home/z/my-project/godot_osm_render/screenshots/manual_20261213_231730.png
+[shot] /home/z/my-project/godot_osm_render/screenshots/manual_20261213_231730.png 1280x720
+[player] сели в ТС: WASD — руль/газ, Space — ручник, F — выйти
+[player] DEMO: кадр в движении
+[shot] ручной скриншот: /home/z/my-project/godot_osm_render/screenshots/manual_20261213_231746.png
+[shot] /home/z/my-project/godot_osm_render/screenshots/manual_20261213_231746.png 1280x720
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 2, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[stream] старт подгрузки тайла z13 (4966,2890) (очередь: 1, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4966/2890: HTTP 401
+[stream] старт подгрузки тайла z13 (4966,2889) (очередь: 0, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4966/2889: HTTP 401
+[wan-metrics] t_city=15.2 ч: звёзд 1, юнитов 2 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование False, до патруля 66 м, нарушений 1, долг 0 ₡, кошелёк 60.0 ₡, пропущено 0 ч
+[wan] окрик: звёзд 1, штраф 40 ₡, долгов 0 (0 ₡)
+[wan] подчинение: штраф 40 ₡, оплачен True, кошелёк 20.0 ₡
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 2, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[stream] старт подгрузки тайла z13 (4966,2890) (очередь: 1, активно: 1/6)
+[wan-metrics] t_city=15.3 ч: звёзд 0, юнитов 0 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование False, до патруля 986 м, нарушений 1, долг 0 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[TileFetcher/terrain] FAIL 13/4966/2890: HTTP 401
+[stream] старт подгрузки тайла z13 (4966,2889) (очередь: 0, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4966/2889: HTTP 401
+[wan-metrics] t_city=15.5 ч: звёзд 0, юнитов 0 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование False, до патруля 986 м, нарушений 1, долг 0 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 0, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[wan-metrics] t_city=15.7 ч: звёзд 0, юнитов 0 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование False, до патруля 986 м, нарушений 1, долг 0 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[wan-metrics] t_city=15.8 ч: звёзд 1, юнитов 2 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование False, до патруля 28 м, нарушений 2, долг 0 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[wan] окрик: звёзд 1, штраф 40 ₡, долгов 0 (0 ₡)
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 0, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[wan-metrics] t_city=16.0 ч: звёзд 1, юнитов 2 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование False, до патруля 0 м, нарушений 2, долг 0 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[wan] побег от окрика → 2★ преследование
+[wan] задержание: штраф 80 ₡, оплачен False, долг 80 ₡, кошелёк 20.0 ₡
+[stream] старт подгрузки тайла z13 (4968,2890) (очередь: 1, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4968/2890: HTTP 401
+[stream] старт подгрузки тайла z13 (4968,2889) (очередь: 0, активно: 1/6)
+[wan-metrics] t_city=16.2 ч: звёзд 3, юнитов 2 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование True, до патруля 71 м, нарушений 5, долг 80 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[TileFetcher/terrain] FAIL 13/4968/2889: HTTP 401
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 0, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[wan-metrics] t_city=16.3 ч: звёзд 6, юнитов 16 (SWAT 4), блок-постов 6 (перекрёстков 14), реальных рядом 0, преследование True, до патруля 24 м, нарушений 8, долг 80 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[wan] окрик: звёзд 6, штраф 900 ₡, долгов 1 (80 ₡)
+[wan] задержание: штраф 900 ₡, оплачен False, конфискация ТС, участок CI-фаза D без телепорта, пропуск 0 ч, долг 980 ₡, кошелёк 20.0 ₡
+[wan-demo] фаза D: повторная серия нарушений
+[wan-demo] фаза D offense 1/6 — звёзд 1
+[wan-demo] фаза D offense 2/6 — звёзд 2
+[wan-demo] фаза D offense 3/6 — звёзд 3
+[wan-demo] фаза D offense 4/6 — звёзд 4
+[wan-demo] фаза D offense 5/6 — звёзд 5
+[wan-demo] фаза D offense 6/6 — звёзд 6
+[stream] старт подгрузки тайла z13 (4968,2890) (очередь: 0, активно: 1/6)
+[wan-metrics] t_city=16.5 ч: звёзд 6, юнитов 16 (SWAT 4), блок-постов 6 (перекрёстков 14), реальных рядом 0, преследование True, до патруля 76 м, нарушений 14, долг 980 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[TileFetcher/terrain] FAIL 13/4968/2890: HTTP 401
+[stream] старт подгрузки тайла z13 (4968,2889) (очередь: 0, активно: 1/6)
+[TileFetcher/terrain] FAIL 13/4968/2889: HTTP 401
+[wan] окрик: звёзд 6, штраф 900 ₡, долгов 2 (980 ₡)
+[wan] задержание: штраф 900 ₡, оплачен False, конфискация ТС, участок CI-фаза D без телепорта, пропуск 0 ч, долг 1880 ₡, кошелёк 20.0 ₡
+[wan-demo] финальный арест — фаза E (сон дома)
+[wan-demo] фаза E offense 1/2 — звёзд 1
+[stream] старт подгрузки тайла z13 (4967,2889) (очередь: 0, активно: 1/6)
+[wan-demo] фаза E offense 2/2 — звёзд 2
+[wan-metrics] t_city=16.7 ч: звёзд 2, юнитов 2 (SWAT 0), блок-постов 0 (перекрёстков 14), реальных рядом 0, преследование True, до патруля 84 м, нарушений 16, долг 1880 ₡, кошелёк 20.0 ₡, пропущено 0 ч
+[TileFetcher/terrain] FAIL 13/4967/2889: HTTP 401
+[wan-demo] фаза E: сон недоступен (преследование) — выход
+[wan] окрик: звёзд 3, штраф 120 ₡, долгов 3 (1880 ₡)
+[wan-demo] сценарий завершён: нарушений 16, задержаний 3, долг 1880 ₡, кошелёк 20.0 ₡, пропущено 0 ч (сон 0 ч), блок-постов 0
+[player] DEMO: розыск-сценарий завершён, выход
+WARNING: 1 RID of type "CanvasItem" was leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2733)
+ERROR: Texture with GL ID of 26: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 27: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 28: leaked 174762 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 29: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 152: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 153: leaked 524288 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 154: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 155: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 156: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 157: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 158: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 159: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+ERROR: Texture with GL ID of 162: leaked 131072 bytes.
+   at: ~Utilities (drivers/gles3/storage/utilities.cpp:82)
+WARNING: 50 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 13 RID allocations of type 'N5GLES37TextureE' were leaked at exit.
+ERROR: 3 RID allocations of type 'PN18TextServerAdvanced22ShapedTextDataAdvancedE' were leaked at exit.
+ERROR: 1 RID allocations of type 'PN18TextServerAdvanced12FontAdvancedE' were leaked at exit.

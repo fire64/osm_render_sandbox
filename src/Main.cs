@@ -300,30 +300,47 @@ public partial class Main : Node3D
                 for (int x = tx0; x <= tx1; x++)
                     terrainCoords.Add((_terrainZoom, x, y));
 
-            SetStatus($"Загрузка terrain-rgb: 0/{terrainCoords.Count}");
-            t0 = sw.ElapsedMilliseconds;
-            byte[][] terrainTiles = await terrainFetcher.GetTilesAsync(TileFetcher.TerrainUrl, terrainCoords);
-            GD.Print($"[1] terrain-тайлы {CountNotNull(terrainTiles)}/{terrainTiles.Length} " +
-                     $"за {sw.ElapsedMilliseconds - t0} мс");
-            if (CountNotNull(terrainTiles) == 0)
-                throw new Exception("Ни один terrain-тайл не загружен — проверьте токены/сеть");
+            if (_terrain == "flat")
+            {
+                // Ф17.30 (v0.115): плоский рельеф без Mapbox terrain-rgb —
+                // токен/сеть недоступны (например, потеряны при рецикле
+                // песочницы); спутник и фетч высот пропускаются
+                double tmF = TerrainData.TileWidthMeters(_terrainZoom,
+                    _centerLat);
+                float stF = (float)(colsT * tmF) / (_meshResolution - 1);
+                grid = TerrainData.FlatGrid(_meshResolution, stF,
+                    colsT * 256, rowsT * 256);
+                GD.Print($"[1-2] плоский рельеф (GOR_TERRAIN=flat): " +
+                         $"{_meshResolution}x{_meshResolution}, шаг {stF:F1} м, " +
+                         "высоты 0..0 м — Mapbox не нужен");
+            }
+            else
+            {
+                SetStatus($"Загрузка terrain-rgb: 0/{terrainCoords.Count}");
+                t0 = sw.ElapsedMilliseconds;
+                byte[][] terrainTiles = await terrainFetcher.GetTilesAsync(TileFetcher.TerrainUrl, terrainCoords);
+                GD.Print($"[1] terrain-тайлы {CountNotNull(terrainTiles)}/{terrainTiles.Length} " +
+                         $"за {sw.ElapsedMilliseconds - t0} мс");
+                if (CountNotNull(terrainTiles) == 0)
+                    throw new Exception("Ни один terrain-тайл не загружен — проверьте токены/сеть");
 
-            // --- 2. Сетка высот ---
-            t0 = sw.ElapsedMilliseconds;
-            grid = TerrainData.BuildGrid(
-                terrainTiles, colsT, rowsT, _terrainZoom, _centerLat, _meshResolution, _heightScale);
-            GD.Print($"[2] сетка {grid.W}x{grid.H}, шаг {grid.StepX:F1} м, " +
-                     $"высоты {grid.MinH:F0}..{grid.MaxH:F0} м ({sw.ElapsedMilliseconds - t0} мс)");
+                // --- 2. Сетка высот ---
+                t0 = sw.ElapsedMilliseconds;
+                grid = TerrainData.BuildGrid(
+                    terrainTiles, colsT, rowsT, _terrainZoom, _centerLat, _meshResolution, _heightScale);
+                GD.Print($"[2] сетка {grid.W}x{grid.H}, шаг {grid.StepX:F1} м, " +
+                         $"высоты {grid.MinH:F0}..{grid.MaxH:F0} м ({sw.ElapsedMilliseconds - t0} мс)");
+            }
 
-            // --- 4/5. Спутник ИЛИ тайловая трава (GOR_TERRAIN=texture, v0.21) ---
-            if (_terrain == "texture")
+            // --- 4/5. Спутник ИЛИ тайловая трава (GOR_TERRAIN=texture/flat, v0.21/v0.115) ---
+            if (_terrain != "satellite")
             {
                 // Бесшовная трава вместо спутникового снимка: загрузка
                 // спутника пропускается (экономия тайлов и времени старта).
                 terrainTexture =
                     GD.Load<Texture2D>("res://materials/terrain/grass.png");
                 terrainTriplanar = true;
-                GD.Print("[4-5] терраин: тайловая трава (GOR_TERRAIN=texture), " +
+                GD.Print($"[4-5] терраин: тайловая трава (GOR_TERRAIN={_terrain}), " +
                          "спутник пропущен");
             }
             else
@@ -6338,6 +6355,45 @@ public partial class Main : Node3D
         Check("Ф17.29: реальные патрули §6.2 v3 — PoliceUnitsNear: полиция/SWAT в радиусе считаются (250 м → 2, 50 м → 1, у SWAT 15 м → 1), скорая и дальний патруль нет, null — 0",
             wnear ? 1 : 0, 1, 0.1);
 
+        // Ф17.30 (v0.115): блок-посты на ключевых узлах дорог —
+        // BlockPostJunctions: кольцо 60–250 м, приоритет светофорным,
+        // разнос ≥ 40 м; пустой список и k ≤ 0 — пусто
+        var bj = new List<RoadGraph.Junction>
+        {
+            new() { Pos = new Godot.Vector3(100, 0, 0), Signalized = true },
+            new() { Pos = new Godot.Vector3(120, 0, 0) },
+            new() { Pos = new Godot.Vector3(155, 0, 0) },
+            new() { Pos = new Godot.Vector3(240, 0, 0), Signalized = true },
+            new() { Pos = new Godot.Vector3(400, 0, 0) },
+        };
+        var spots2 = RoadGraph.BlockPostJunctions(bj,
+            new Godot.Vector2(0, 0), 2, 60f, 250f);
+        var spots1 = RoadGraph.BlockPostJunctions(bj,
+            new Godot.Vector2(0, 0), 1, 60f, 250f);
+        bool bposts = spots2.Count == 2 && spots2[0].Signalized &&
+            spots2[0].Pos.X == 100f && spots2[1].Pos.X == 155f &&
+            spots1.Count == 1 && spots1[0].Signalized &&
+            RoadGraph.BlockPostJunctions(null,
+                new Godot.Vector2(0, 0), 3, 60f, 250f).Count == 0 &&
+            RoadGraph.BlockPostJunctions(bj,
+                new Godot.Vector2(0, 0), 0, 60f, 250f).Count == 0;
+        Check("Ф17.30: блок-посты §6.2 v4 — BlockPostJunctions: кольцо 60–250 м (400 м не входит), приоритет светофорным (k=1 → сигналный 100 м, k=2 → +155 м: 120 м отсеян разносом 40 м), null и k=0 — пусто",
+            bposts ? 1 : 0, 1, 0.1);
+
+        // Ф17.30: сон дома — SleepHome: преследование блокирует, иначе 0★
+        // и 8 ч; CrashIsOffense: на ходу > 10 м/с — нарушение, тычок — нет
+        var wsl1 = new PlayerWanted { Stars = 5, Chased = true };
+        var wsl2 = new PlayerWanted { Stars = 5, Chased = false };
+        var wsl3 = new PlayerWanted { Stars = 0 };
+        bool sleep = WantedSim.SleepHome(wsl1) == 0f && wsl1.Stars == 5 &&
+            WantedSim.SleepHome(wsl2) == 8f && wsl2.Stars == 0 &&
+            !wsl2.Chased && WantedSim.SleepHome(wsl3) == 0f &&
+            !WantedSim.CrashIsOffense(5f) &&
+            WantedSim.CrashIsOffense(12f) &&
+            (int)PlayerOffense.Crash == 3;
+        Check("Ф17.30: сон дома §6.2 v4 — SleepHome: при преследовании 0 ч и звёзды целы, без него 8 ч и 0★, у 0★ — 0 ч; CrashIsOffense: 5 м/с — нет, 12 м/с — да (PlayerOffense.Crash)",
+            sleep ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
@@ -9119,6 +9175,16 @@ public partial class Main : Node3D
             path = homePath;
 
         if (path == "")
+        {
+            // Ф17.30 (v0.115): режим GOR_TERRAIN=texture Mapbox не требует —
+            // не падаем, если токен-файл отсутствует (например, потерян при
+            // рецикле песочницы); satellite остаётся строгим
+            if (SysEnv("GOR_TERRAIN", "satellite") != "satellite")
+            {
+                Console.WriteLine("[tokens] GOR_TERRAIN != satellite — " +
+                                  "продолжаем без токенов Mapbox");
+                return System.Array.Empty<string>();
+            }
             throw new Exception(
                 "Не найден файл токенов Mapbox. Как исправить:\n" +
                 "  1) Создайте файл " + projectPath + " (папка secrets рядом с project.godot) со содержимым:\n" +
@@ -9126,6 +9192,7 @@ public partial class Main : Node3D
                 "     Бесплатный токен: https://account.mapbox.com/access-tokens/\n" +
                 "  2) Либо задайте путь через переменную окружения GOR_TOKENS_FILE\n" +
                 "     (также искали: " + homePath + ")");
+        }
         if (!File.Exists(path))
             throw new Exception($"GOR_TOKENS_FILE указывает на несуществующий файл: {path}");
 

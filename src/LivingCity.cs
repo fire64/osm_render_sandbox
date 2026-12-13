@@ -3108,6 +3108,9 @@ public static partial class LivingCity
         private readonly List<MeshInstance3D> _wantedPostMarks = new();
         private int _wantedPatrolStars = -1, _wantedPoliceN;
         private float _wantedHoursSkip, _wanSkipTotal;
+        private Vector3 _wantedHome;
+        private bool _wantedHomeSet;
+        private float _wanCrashCd, _wanSleepTotal;
         private CanvasLayer _wantedLayer;
         private Label _wantedLabel;
         private string _wantedHint = "";
@@ -4437,6 +4440,39 @@ public static partial class LivingCity
                 "GOR_WANTED_DEMO") == "1";
             var w = _wanted;
             var ppos = new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z);
+            // дом игрока (Ф17.30 «сон дома»): точка первого известного
+            // положения = спавн-зона; сон — [E] рядом с ней
+            if (!_wantedHomeSet)
+            {
+                _wantedHome = new Vector3(ppos.X, agent.Cam.PedPos.Y, ppos.Y);
+                _wantedHomeSet = true;
+            }
+
+            // ДТП с побегом (Ф17.30 §6.2): удар городской машины на ходу —
+            // +1 звезда («нарушение замечено»); тычок в пробке не считается
+            _wanCrashCd -= dt;
+            if (agent.InCar && agent.Car != null && _wanCrashCd <= 0f &&
+                WantedSim.CrashIsOffense(MathF.Abs(agent.Car.Speed)))
+            {
+                var cars = _simCars;
+                if (cars != null)
+                    foreach (var c in cars)
+                    {
+                        if (c == null || c.Link == null) continue;
+                        if (new Vector2(c.Pos.X, c.Pos.Z).DistanceTo(ppos)
+                            < 3.2f)
+                        {
+                            _wanCrashCd = 5f;
+                            WantedSim.AddOffense(w, PlayerOffense.Crash,
+                                false, 0);
+                            ShowToast("ДТП с побегом! Полиция вас ищет — " +
+                                      $"звёзд {w.Stars}");
+                            GD.Print($"[wan] ДТП: удар городской машины " +
+                                     $"на ходу → звёзд {w.Stars}");
+                            break;
+                        }
+                    }
+            }
 
             // триггер угона: игрок сел в чужое ТС (§7: F на чужом)
             if (agent.CarEnterCount != _wantedCarEnters)
@@ -4465,19 +4501,26 @@ public static partial class LivingCity
                     WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
                     ShowToast("[demo] повторное нарушение — розыск ★, патруль выехал");
                 }
-                else if ((_wanDemoPhase == 4 || _wanDemoPhase == 7) &&
-                         _wanDemoT >= _wanDemoNextT)
+                else if ((_wanDemoPhase == 4 || _wanDemoPhase == 7 ||
+                          _wanDemoPhase == 10) && _wanDemoT >= _wanDemoNextT)
                 {
-                    // фазы C/D: серия из 6 нарушений → 6★ (эскалация «повтор»)
+                    // фазы C/D/E: серия нарушений → эскалация «повтор»
                     WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
                     _wanDemoOffs++;
                     if (_wanDemoPhase == 7)
                         GD.Print($"[wan-demo] фаза D offense {_wanDemoOffs}/6 — звёзд {w.Stars}");
+                    if (_wanDemoPhase == 10)
+                        GD.Print($"[wan-demo] фаза E offense {_wanDemoOffs}/1 — звёзд {w.Stars}");
                     ShowToast($"[demo] серия нарушений {_wanDemoOffs}/6 — звёзд {w.Stars}");
-                    if (_wanDemoOffs >= 6)
-                        _wanDemoPhase = _wanDemoPhase == 4 ? 5 : 8;
+                    // фаза E: ровно 1 нарушение (1★, без преследования —
+                    // 2★ уже Chased и сон недоступен) → сон дома
+                    int lim = _wanDemoPhase == 10 ? 1 : 6;
+                    if (_wanDemoOffs >= lim)
+                        _wanDemoPhase = _wanDemoPhase == 4 ? 5
+                            : _wanDemoPhase == 7 ? 8 : 11;
                     else
-                        _wanDemoNextT = _wanDemoT + (demo && _wanDemoPhase == 7 ? 1f : 2f);
+                        _wanDemoNextT = _wanDemoT +
+                            (demo && _wanDemoPhase == 7 ? 1f : 2f);
                 }
             }
 
@@ -4570,6 +4613,25 @@ public static partial class LivingCity
                 }
             }
 
+            // сон дома (Ф17.30 §6.2 «сброс до 0»): [E] рядом с домом при
+            // розыске БЕЗ активного преследования — полиция не видит
+            float dHome = new Vector2(_wantedHome.X, _wantedHome.Z)
+                .DistanceTo(ppos);
+            bool eHeld = Input.IsKeyPressed(Key.E);
+            if (w.Stars >= 1 && !w.Chased && dHome < 8f && eHeld)
+            {
+                float hrs = WantedSim.SleepHome(w);
+                if (hrs > 0f)
+                {
+                    _wantedHoursSkip += hrs;
+                    _wanSkipTotal += hrs;
+                    _wanSleepTotal += hrs;
+                    ShowToast($"Ночёвка: розыск снят — пропущено {hrs:0} ч");
+                    GD.Print($"[wan] сон дома: розыск 0, пропущено {hrs:0} ч " +
+                             $"(всего {_wanSleepTotal:0} ч)");
+                }
+            }
+
             // преследование (≥2★): настижение < 8 м — задержание
             // (шанс по звёздам 50/70/90/95 %, повтор раз в 10 с);
             // блок-пост 4★+ (Ф17.29) — арест при < 10 м от поста
@@ -4658,11 +4720,12 @@ public static partial class LivingCity
                         }
                         else if (_wanDemoPhase >= 5)
                         {
-                            _wanDemoPhase = _wanDemoPhase <= 6 ? 6 : 9;
-                            if (_wanDemoPhase == 9)
+                            _wanDemoPhase = _wanDemoPhase <= 6 ? 6 : 10;
+                            if (_wanDemoPhase == 10)
                             {
-                                _wanDemoQuitT = 0f;
-                                GD.Print("[wan-demo] финальный арест — выход");
+                                _wanDemoNextT = _wanDemoT + 1.5f;
+                                _wanDemoOffs = 0;
+                                GD.Print("[wan-demo] финальный арест — фаза E (сон дома)");
                             }
                         }
                     }
@@ -4690,18 +4753,42 @@ public static partial class LivingCity
                 }
             }
 
-            // завершение демо-сценария (после финального ареста 6★);
+            // фаза E (Ф17.30): сон дома — розыск снят, пропуск 8 ч;
+            // страховка от зависания: если сон недоступен (преследование
+            // под носом) — выходим без него
+            if (demo && _wanDemoPhase == 11)
+            {
+                float hrs = WantedSim.SleepHome(w);
+                if (hrs > 0f)
+                {
+                    _wantedHoursSkip += hrs;
+                    _wanSkipTotal += hrs;
+                    _wanSleepTotal += hrs;
+                    _wanDemoPhase = 12;
+                    _wanDemoQuitT = 0f;
+                    GD.Print($"[wan-demo] фаза E: сон дома — розыск 0, пропущено {hrs:0} ч");
+                    ShowToast("[demo] Ночёвка: розыск снят — пропущено 8 ч");
+                }
+                else if (_wanDemoT >= _wanDemoNextT + 6f)
+                {
+                    _wanDemoPhase = 12;
+                    _wanDemoQuitT = 0f;
+                    GD.Print("[wan-demo] фаза E: сон недоступен (преследование) — выход");
+                }
+            }
+
+            // завершение демо-сценария (после сна дома в фазе E);
             // пауза 0.8 с — успеть до стрим-перецентрирования (headless)
-            if (demo && _wanDemoPhase == 9)
+            if (demo && _wanDemoPhase == 12)
             {
                 _wanDemoQuitT += dt;
                 if (_wanDemoQuitT >= 0.8f)
                 {
-                    _wanDemoPhase = 10;
+                    _wanDemoPhase = 13;
                     GD.Print($"[wan-demo] сценарий завершён: нарушений " +
                              $"{w.OffensesTotal}, задержаний 3, долг {w.UnpaidSum:0} ₡, " +
-                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, пропущено {_wanSkipTotal:0} ч, " +
-                             $"блок-постов {_wantedPosts.Count}");
+                             $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, пропущено {_wanSkipTotal:0} ч " +
+                             $"(сон {_wanSleepTotal:0} ч), блок-постов {_wantedPosts.Count}");
                     _wantedAgent.WantedDemoQuit = true;
                 }
             }
@@ -4713,7 +4800,13 @@ public static partial class LivingCity
                 ? $"РОЗЫСК {stars}" +
                   (w.Stars >= 5 ? " · SWAT" : "") +
                   (w.Chased ? " · преследование" : "") +
-                  (w.UnpaidCount > 0 ? $" · долг {w.UnpaidSum:0} ₡" : "")
+                  (w.UnpaidCount > 0 ? $" · долг {w.UnpaidSum:0} ₡" : "") +
+                  (w.Stars >= 1 && !w.Chased && _wantedHomeSet &&
+                   _wantedAgent?.Cam != null &&
+                   new Vector2(_wantedHome.X, _wantedHome.Z).DistanceTo(
+                       new Vector2(_wantedAgent.Cam.PedPos.X,
+                           _wantedAgent.Cam.PedPos.Z)) < 12f
+                       ? " · [E] ночевать (снимет розыск)" : "")
                 : "";
             UpdateWantedLabel();
 
@@ -4727,7 +4820,8 @@ public static partial class LivingCity
                     GD.Print($"[wan-metrics] t_city={_hoursAbs % 24.0:F1} ч: " +
                              $"звёзд {w.Stars}, юнитов {_wantedPatrols.Count} " +
                              $"(SWAT {EmsSim.SwatUnitsFor(w.Stars)}), " +
-                             $"блок-постов {_wantedPosts.Count}, реальных рядом " +
+                             $"блок-постов {_wantedPosts.Count} " +
+                             $"(перекрёстков {Graph?.Junctions.Count ?? 0}), реальных рядом " +
                              $"{EmsSim.PoliceUnitsNear(_emsUnits, ppos, 250f)}, " +
                              $"преследование {w.Chased}, " +
                              $"до патруля {(dPat < 999f ? dPat : -1):F0} м, " +
@@ -4791,9 +4885,21 @@ public static partial class LivingCity
                     _wantedAgent?.GroundAt?.Invoke(sp.X, sp.Z)
                         ?? agent.Cam.PedPos.Y, sp.Z));
             }
-            // блок-посты — статичные, равномерно по кругу 120–200 м
+            // блок-посты — на ключевых узлах дорог (Ф17.30: перекрёстки
+            // RoadGraph, приоритет светофорным); нет графа — круг 120–200 м
             _wantedPosts.Clear();
-            for (int i = 0; i < nB; i++)
+            var js = Graph?.Junctions;
+            if (js != null && js.Count > 0)
+            {
+                var spots = RoadGraph.BlockPostJunctions(js,
+                    new Vector2(agent.Cam.PedPos.X, agent.Cam.PedPos.Z),
+                    nB, 60f, 250f);
+                foreach (var j in spots)
+                    _wantedPosts.Add(new Vector3(j.Pos.X,
+                        _wantedAgent?.GroundAt?.Invoke(j.Pos.X, j.Pos.Z)
+                            ?? agent.Cam.PedPos.Y, j.Pos.Z));
+            }
+            for (int i = _wantedPosts.Count; i < nB; i++)
             {
                 var angB = (float)(System.Math.Tau * i / System.Math.Max(nB, 1)) + 0.5f;
                 var dirB = new Vector2(MathF.Cos(angB), MathF.Sin(angB));

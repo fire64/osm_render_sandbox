@@ -332,4 +332,34 @@ public sealed class RoadGraph
     /// <summary>Группа подхода: N–S (|dz|>|dx|) или E–W. По направлению въезда.</summary>
     public static bool GroupNS(Vector3 arrivalDir) =>
         MathF.Abs(arrivalDir.Z) >= MathF.Abs(arrivalDir.X);
+
+    /// <summary>Ф17.30 (v0.115, §6.2 v4): блок-посты на ключевых узлах
+    /// дорог — до k ближайших перекрёстков к точке (приоритет светофорным:
+    /// вычет 25 м из дистанции), в кольце minD–maxD от игрока, с разносом
+    /// между постами ≥ 40 м. Чистая функция — самотест.</summary>
+    public static System.Collections.Generic.List<Junction>
+        BlockPostJunctions(System.Collections.Generic.List<Junction> js,
+            Godot.Vector2 pos, int k, float minD, float maxD)
+    {
+        var res = new System.Collections.Generic.List<Junction>();
+        if (js == null || k <= 0) return res;
+        var cand = new System.Collections.Generic
+            .List<(Junction J, float Score)>();
+        foreach (var j in js)
+        {
+            float d = new Godot.Vector2(j.Pos.X, j.Pos.Z).DistanceTo(pos);
+            if (d >= minD && d <= maxD)
+                cand.Add((j, d - (j.Signalized ? 25f : 0f)));
+        }
+        cand.Sort((a, b) => a.Score.CompareTo(b.Score));
+        foreach (var (j, _) in cand)
+        {
+            if (res.Count >= k) break;
+            bool far = true;
+            foreach (var r in res)
+                if (r.Pos.DistanceTo(j.Pos) < 40f) { far = false; break; }
+            if (far) res.Add(j);
+        }
+        return res;
+    }
 }

@@ -20,6 +20,22 @@ public sealed class TerrainData
     public float[] Raw;         // исходная карта высот, для дебаг-превью
     public int RawW, RawH;
 
+    /// <summary>Ф17.30 (v0.115): плоский рельеф (GOR_TERRAIN=flat) — все
+    /// вершины на 0 м, без Mapbox terrain-rgb (токен/сеть недоступны);
+    /// размеры Raw — как у обычной карты, содержимое нулевое.</summary>
+    public static TerrainData FlatGrid(int meshRes, float step,
+        int rawW, int rawH)
+    {
+        return new TerrainData
+        {
+            W = meshRes, H = meshRes,
+            Heights = new float[meshRes * meshRes],
+            StepX = step, StepZ = step,
+            MinH = 0f, MaxH = 0f,
+            Raw = new float[rawW * rawH], RawW = rawW, RawH = rawH,
+        };
+    }
+
     public static TerrainData BuildGrid(
         byte[][] tiles, int cols, int rows, int zoom,
         double centerLat, int meshRes, float heightScale)
