@@ -1320,6 +1320,8 @@ public static partial class LivingCity
         private double _emsNextEvent = 5.0;  // первое событие через 5 игровых мин
         private uint _emsRng = 20261210u;
         private int _emsIncidentId;
+        private int _panicCallsSeen;         // Ф17.33: обработанные вызовы свидетелей
+        private bool _emsWitnessFight;       // Ф17.33: следующее событие — Fight (звонок)
         private float _emsMetricTimer;
 
         // Ф17.6 (v0.91): экономика — бюджет города, аренда, суточный roll-up
@@ -1991,6 +1993,20 @@ public static partial class LivingCity
             if (_emsUnits.Count == 0 || _carPaths is not { Count: > 0 }) return;
 
             // таймер событий — в игровых минутах (1 живая с = 1 игровая мин, GDD §11.3)
+            // Ф17.33: свидетель зовёт полицию — волна паники с свидетелями
+            // (PanicCalls++) сжимает ожидание события до ≤8 игровых мин и
+            // делает его дракой (патруль едет) — работает и при 0★
+            if (PedSim.PanicCalls > _panicCallsSeen)
+            {
+                _panicCallsSeen = PedSim.PanicCalls;
+                _emsNextEvent = EmsSim.WitnessCallDelay(_emsNextEvent);
+                _emsWitnessFight = true;
+                TickerPush("Свидетель вызвал полицию — патруль в пути");
+                GD.Print($"[ems-witness] вызовов свидетелей " +
+                         $"{PedSim.PanicCalls}: событие через " +
+                         $"{_emsNextEvent:F0} игровых мин (Fight, " +
+                         $"вместо 40–120 днём)");
+            }
             _emsNextEvent -= dt;
             if (_emsNextEvent <= 0)
             {
@@ -2003,10 +2019,12 @@ public static partial class LivingCity
                 // Ф17.7: в дождь ДТП ×2 — Crash-зона растёт (30→45 %), Medical сжимается
                 uint crashBoundary = 100u - (uint)Math.Min(45f,
                     30f * WeatherSim.AccidentMult(_weatherCur));
-                var kind = roll < 20u ? EmsSim.IncKind.Fire
+                var kind = _emsWitnessFight ? EmsSim.IncKind.Fight
+                    : roll < 20u ? EmsSim.IncKind.Fire
                     : roll < 45u ? EmsSim.IncKind.Fight
                     : roll < crashBoundary ? EmsSim.IncKind.Medical
                     : EmsSim.IncKind.Crash;
+                _emsWitnessFight = false;   // Ф17.33: звонок обработан
                 int jamPath98 = (int)((_emsRng >> 12) % (uint)_carPaths.Count);
                 var path = _carPaths[jamPath98];
                 var pos = SamplePath(path, path.TotalLen * 0.5f, false, out _);
@@ -4949,7 +4967,8 @@ public static partial class LivingCity
                              $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
                              $"пропущено {_wanSkipTotal:0} ч, " +
                              $"пешеходов {_residents?.Count ?? 0} " +
-                             $"(в панике {PanicCount()})");
+                             $"(в панике {PanicCount()}), вызовов свидетелей " +
+                             $"{PedSim.PanicCalls}");
             }
         }
 

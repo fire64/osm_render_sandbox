@@ -6466,6 +6466,40 @@ public partial class Main : Node3D
         Check("Ф17.32: пересадка через соседа — TransferViaNeighbor: цель 25 — сосед 20 (линия довозит, ближе кандидатов 5/15), null-граф и кривой узел → -1, ResetStats обнуляет TransferTotal",
             transfer32 ? 1 : 0, 1, 0.1);
 
+        // Ф17.33 (v0.118): свидетель зовёт полицию — WitnessCallDelay
+        // сжимает ожидание события до ≤8 игровых мин, уже скорое не
+        // растягивает
+        bool witness33 = EmsSim.WitnessCallDelayMin == 8.0 &&
+            EmsSim.WitnessCallDelay(120.0) == 8.0 &&
+            EmsSim.WitnessCallDelay(15.0) == 8.0 &&
+            EmsSim.WitnessCallDelay(5.0) == 5.0 &&
+            EmsSim.WitnessCallDelay(8.0) == 8.0;
+        Check("Ф17.33: свидетель зовёт полицию §6.2 — WitnessCallDelay: 120→8, 15→8 (сжатие), 5→5 (не растягивает), 8→8, константа 8 игровых мин",
+            witness33 ? 1 : 0, 1, 0.1);
+
+        // Ф17.33: PanicSpread считает вызовы — волна с свидетелями (n ≥ 2)
+        // даёт один звонок (старший свидетель), без свидетелей — ни одного
+        PedSim.ResetStats();
+        var peds33 = new List<Resident>
+        {
+            new() { Pos = new Godot.Vector3(0, 0, 0) },
+            new() { Pos = new Godot.Vector3(5, 0, 0) },
+            new() { Pos = new Godot.Vector3(8, 0, 0) },
+            new() { Pos = new Godot.Vector3(50, 0, 0) },
+        };
+        int call1 = PedSim.PanicSpread(peds33, peds33[0], 15f, 12f, 10f);
+        int call2 = PedSim.PanicSpread(peds33, peds33[0], 15f, 12f, 10f);
+        int callSolo = PedSim.PanicSpread(
+            new List<Resident> { peds33[0], peds33[3] }, peds33[0], 15f, 12f, 10f);
+        bool calls33 = call1 == 3 && call2 == 3 && callSolo == 1 &&
+            PedSim.PanicCalls == 2 &&
+            PedSim.PanicSpread(null, null, 15f, 12f, 10f) == 0 &&
+            PedSim.PanicCalls == 2;
+        PedSim.ResetStats();
+        calls33 = calls33 && PedSim.PanicCalls == 0;
+        Check("Ф17.33: вызов свидетеля — PanicSpread: волна с 2 свидетелями → 1 звонок (×2 волн = 2), уединённый удар (свидетель в 50 м) → 0 звонков, null → 0 без роста, ResetStats обнуляет PanicCalls",
+            calls33 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

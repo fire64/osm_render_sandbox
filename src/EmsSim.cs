@@ -334,4 +334,17 @@ public static class EmsSim
         bool evening = tod >= 17.0 && tod < 23.0;
         return evening ? 15 + r * 0.3 : 40 + r * 0.8; // 15–45 / 40–120 мин
     }
+
+    // ---- Ф17.33 (v0.118): свидетель зовёт полицию ----
+
+    /// <summary>Вызов свидетеля сжимает ожидание патруля до ≤8 игровых
+    /// мин (обычные события 40–120 днём, 15–45 вечером) — работает и при
+    /// 0★: звонок с места драки в диспетчерскую важнее расписания.</summary>
+    public const double WitnessCallDelayMin = 8.0;
+
+    /// <summary>Задержка следующего события при вызове свидетеля:
+    /// min(текущая, 8) — уже скорое событие не растягивается.
+    /// Чистая функция — самотест.</summary>
+    public static double WitnessCallDelay(double current) =>
+        Math.Min(current, WitnessCallDelayMin);
 }

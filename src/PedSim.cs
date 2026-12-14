@@ -225,6 +225,7 @@ public static class PedSim
     public static int ArrivedStops, ArrivedWork, ArrivedHome, CrossingWaits;
     public static int ArrivedSchool;   // Ф17.15: пришло в школу
     public static int PanicWaves;      // Ф17.31: волн паники (удары игрока)
+    public static int PanicCalls;      // Ф17.33: вызовов полиции свидетелем
 
     /// <summary>Ф17.31: скорость убегающего в панике жителя (м/с).</summary>
     public const float PanicSpeed = 2.6f;
@@ -238,6 +239,8 @@ public static class PedSim
 
     /// <summary>Ф17.31: паника — жертва бежит victimT секунд, свидетели
     /// в радиусе (15 м) — witnessT. Возвращает число запаниковавших.
+    /// Ф17.33: если кроме жертвы кто-то видел (n ≥ 2) — «старший
+    /// свидетель» звонит в полицию (PanicCalls++, один звонок на волну).
     /// Чистая функция — самотест.</summary>
     public static int PanicSpread(System.Collections.Generic.List<Resident> all,
         Resident victim, float radius, float victimT, float witnessT)
@@ -260,6 +263,7 @@ public static class PedSim
                 n++;
             }
         }
+        if (n >= 2) PanicCalls++;   // Ф17.33: был свидетель → вызов
         return n;
     }
 
@@ -267,6 +271,7 @@ public static class PedSim
     {
         ArrivedStops = 0; ArrivedWork = 0; ArrivedHome = 0; CrossingWaits = 0;
         ArrivedSchool = 0;
+        PanicCalls = 0;   // Ф17.33: вызовы свидетелей
     }
 
     // Ф17.14 (v0.99, GDD §13.2-сценарий 1): «у школы толпа» и «дворы
