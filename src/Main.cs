@@ -6394,6 +6394,35 @@ public partial class Main : Node3D
         Check("Ф17.30: сон дома §6.2 v4 — SleepHome: при преследовании 0 ч и звёзды целы, без него 8 ч и 0★, у 0★ — 0 ч; CrashIsOffense: 5 м/с — нет, 12 м/с — да (PlayerOffense.Crash)",
             sleep ? 1 : 0, 1, 0.1);
 
+        // Ф17.31 (v0.116): хук удара пешехода — IsHitPush (касание < 1.4 м
+        // на ходу 2–8 м/с; шаг, стояние и телепорты не считаются)
+        bool hit31 = PedSim.IsHitPush(1.0f, 3f) &&
+            !PedSim.IsHitPush(2.0f, 3f) &&
+            !PedSim.IsHitPush(1.0f, 1.5f) &&
+            !PedSim.IsHitPush(1.0f, 12f) &&
+            PedSim.IsHitPush(1.3f, 6f);
+        Check("Ф17.31: удар пешехода §6.2 — IsHitPush: 1 м на 3 м/с — да, 2 м — нет (не касание), 1.5 м/с — нет (шаг), 12 м/с — нет (телепорт-отсечение), 6 м/с — да",
+            hit31 ? 1 : 0, 1, 0.1);
+
+        // Ф17.31: паника — PanicSpread: жертва 12 с + свидетели в 15 м по
+        // 10 с; дальний (20 м) спокоен; null-защиты; PanicSpeed > шага
+        var peds = new List<Resident>
+        {
+            new() { Pos = new Godot.Vector3(0, 0, 0) },
+            new() { Pos = new Godot.Vector3(5, 0, 0) },
+            new() { Pos = new Godot.Vector3(20, 0, 0) },
+            new() { Pos = new Godot.Vector3(3, 0, 0) },
+        };
+        int pan31 = PedSim.PanicSpread(peds, peds[0], 15f, 12f, 10f);
+        bool spread31 = pan31 == 3 && peds[0].PanicT == 12f &&
+            peds[1].PanicT == 10f && peds[2].PanicT == 0f &&
+            peds[3].PanicT == 10f &&
+            PedSim.PanicSpread(null, peds[0], 15f, 12f, 10f) == 0 &&
+            PedSim.PanicSpread(peds, null, 15f, 12f, 10f) == 0 &&
+            PedSim.PanicSpeed > 2f;
+        Check("Ф17.31: паника §6.2 — PanicSpread: жертва + 2 свидетеля в 15 м паникуют (12 с/10 с), дальний 20 м спокоен, null-жертва и null-список — 0, PanicSpeed 2.6 м/с",
+            spread31 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

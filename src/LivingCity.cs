@@ -3111,6 +3111,8 @@ public static partial class LivingCity
         private Vector3 _wantedHome;
         private bool _wantedHomeSet;
         private float _wanCrashCd, _wanSleepTotal;
+        private Vector2 _wanPrevPedPos;
+        private float _wanPedSpeed, _wanHitCd;
         private CanvasLayer _wantedLayer;
         private Label _wantedLabel;
         private string _wantedHint = "";
@@ -4431,6 +4433,48 @@ public static partial class LivingCity
 
         /// <summary>Шаг личного розыска игрока (Main зовёт рядом с
         /// StepShopJob). Демо GOR_WANTED_DEMO=1 — автоскрипт и выход.</summary>
+        /// <summary>Ф17.31 (v0.116, §6.2 «удар»): общий путь удара пешехода —
+        /// offense Hit, паника жертвы (12 с) и свидетелей в 15 м (10 с),
+        /// toast + лог. Живой хук (касание на ходу) и демо-фаза 1 зовут
+        /// один и тот же путь.</summary>
+        private void HitPedestrian(PlayerWanted w, Resident victim,
+            System.Collections.Generic.List<Resident> all)
+        {
+            int n = PedSim.PanicSpread(all, victim, 15f, 12f, 10f);
+            PedSim.PanicWaves++;
+            WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
+            ShowToast("Драка на улице! Вокруг разбегаются — " +
+                      $"звёзд {w.Stars}");
+            GD.Print($"[wan] удар пешехода: в панике {n}/{all?.Count ?? 0} " +
+                     $"→ звёзд {w.Stars}");
+        }
+
+        /// <summary>Ф17.31: ближайший «бьющийся» житель — не в автобусе
+        /// (BusRef == null); null — жителей нет.</summary>
+        private Resident NearestWalkingResident(Vector2 ppos)
+        {
+            Resident best = null;
+            float bd = 1e9f;
+            if (_residents == null) return null;
+            foreach (var r in _residents)
+            {
+                if (r == null || r.BusRef != null) continue;
+                float d = new Vector2(r.Pos.X, r.Pos.Z).DistanceTo(ppos);
+                if (d < bd) { bd = d; best = r; }
+            }
+            return best;
+        }
+
+        /// <summary>Ф17.31: сколько жителей сейчас в панике (для метрик).</summary>
+        private int PanicCount()
+        {
+            int n = 0;
+            if (_residents != null)
+                foreach (var r in _residents)
+                    if (r != null && r.PanicT > 0f) n++;
+            return n;
+        }
+
         public void StepWanted(PlayerAgentNode agent, double delta)
         {
             if (agent?.Cam == null) return;
@@ -4474,6 +4518,26 @@ public static partial class LivingCity
                     }
             }
 
+            // удар пешехода (Ф17.31 §6.2 «удар»): касание жителя на ходу;
+            // скорость игрока — из дельты PedPos (порог 8 м/с отсекает
+            // телепорты и arrest-сдвиги)
+            _wanHitCd -= dt;
+            _wanPedSpeed = dt > 0f ? ppos.DistanceTo(_wanPrevPedPos) / dt : 0f;
+            _wanPrevPedPos = ppos;
+            if (!agent.InCar && _wanHitCd <= 0f && _residents is { Count: > 0 })
+                foreach (var r in _residents)
+                {
+                    if (r == null || r.BusRef != null) continue;
+                    if (PedSim.IsHitPush(
+                            new Vector2(r.Pos.X, r.Pos.Z).DistanceTo(ppos),
+                            _wanPedSpeed))
+                    {
+                        _wanHitCd = 3f;
+                        HitPedestrian(w, r, _residents);
+                        break;
+                    }
+                }
+
             // триггер угона: игрок сел в чужое ТС (§7: F на чужом)
             if (agent.CarEnterCount != _wantedCarEnters)
             {
@@ -4492,8 +4556,19 @@ public static partial class LivingCity
                 if (_wanDemoPhase == 0 && _wanDemoT >= 8f)
                 {
                     _wanDemoPhase = 1;
-                    WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
-                    ShowToast("[demo] нарушение: удар — розыск ★, патруль выехал");
+                    var victim = NearestWalkingResident(ppos);
+                    if (victim != null)
+                    {
+                        // живой хук «удара» вместо синтетики: тот же путь,
+                        // что и касание на ходу (offense + паника свидетелей)
+                        HitPedestrian(w, victim, _residents);
+                        ShowToast("[demo] нарушение: удар — розыск ★, патруль выехал");
+                    }
+                    else
+                    {
+                        WantedSim.AddOffense(w, PlayerOffense.Hit, false, 0);
+                        ShowToast("[demo] нарушение: удар — розыск ★, патруль выехал");
+                    }
                 }
                 else if (_wanDemoPhase == 2 && _wanDemoT >= 45f)
                 {
@@ -4788,7 +4863,8 @@ public static partial class LivingCity
                     GD.Print($"[wan-demo] сценарий завершён: нарушений " +
                              $"{w.OffensesTotal}, задержаний 3, долг {w.UnpaidSum:0} ₡, " +
                              $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, пропущено {_wanSkipTotal:0} ч " +
-                             $"(сон {_wanSleepTotal:0} ч), блок-постов {_wantedPosts.Count}");
+                             $"(сон {_wanSleepTotal:0} ч), блок-постов {_wantedPosts.Count}, " +
+                             $"волн паники {PedSim.PanicWaves}");
                     _wantedAgent.WantedDemoQuit = true;
                 }
             }
@@ -4827,7 +4903,9 @@ public static partial class LivingCity
                              $"до патруля {(dPat < 999f ? dPat : -1):F0} м, " +
                              $"нарушений {w.OffensesTotal}, долг {w.UnpaidSum:0} ₡, " +
                              $"кошелёк {EconomySim.PlayerWallet:0.0} ₡, " +
-                             $"пропущено {_wanSkipTotal:0} ч");
+                             $"пропущено {_wanSkipTotal:0} ч, " +
+                             $"пешеходов {_residents?.Count ?? 0} " +
+                             $"(в панике {PanicCount()})");
             }
         }
 

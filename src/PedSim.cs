@@ -188,6 +188,7 @@ public sealed class Resident
     public int VisVariant, VisIdx;    // слот в MultiMesh-группе
     public string Track = "";         // трек приёмки «дом → остановка → работа → дом»
     public float LateralOffset;       // боковой сдвиг от оси тротуара
+    public float PanicT;              // Ф17.31: паника (реальные сек; 0 — спокойна)
 
     // Поездка в ОТ (Ф17.4 M3): LivingCity управляет позицией и высадкой
     public object BusRef;             // VehicleState автобуса (без типа — чистота PedSim)
@@ -222,6 +223,44 @@ public static class PedSim
     // Накопительные счётчики приёмки («пик виден» количественно)
     public static int ArrivedStops, ArrivedWork, ArrivedHome, CrossingWaits;
     public static int ArrivedSchool;   // Ф17.15: пришло в школу
+    public static int PanicWaves;      // Ф17.31: волн паники (удары игрока)
+
+    /// <summary>Ф17.31: скорость убегающего в панике жителя (м/с).</summary>
+    public const float PanicSpeed = 2.6f;
+
+    /// <summary>Ф17.31 (v0.116, §6.2 «удар»): толчок/удар — касание ближе
+    /// 1.4 м на ходу; нижний порог 2 м/с (шаг мимо не считается), верхний
+    /// 8 м/с (быстрее человека бегут только телепорты/arrest-сдвиги).
+    /// Чистая функция — самотест.</summary>
+    public static bool IsHitPush(float distM, float playerSpeedMps)
+        => distM < 1.4f && playerSpeedMps > 2f && playerSpeedMps < 8f;
+
+    /// <summary>Ф17.31: паника — жертва бежит victimT секунд, свидетели
+    /// в радиусе (15 м) — witnessT. Возвращает число запаниковавших.
+    /// Чистая функция — самотест.</summary>
+    public static int PanicSpread(System.Collections.Generic.List<Resident> all,
+        Resident victim, float radius, float victimT, float witnessT)
+    {
+        if (all == null || victim == null) return 0;
+        int n = 0;
+        var vp = new Godot.Vector2(victim.Pos.X, victim.Pos.Z);
+        foreach (var r in all)
+        {
+            if (r == null) continue;
+            if (ReferenceEquals(r, victim))
+            {
+                r.PanicT = victimT;
+                n++;
+            }
+            else if (new Godot.Vector2(r.Pos.X, r.Pos.Z).DistanceTo(vp)
+                < radius)
+            {
+                r.PanicT = witnessT;
+                n++;
+            }
+        }
+        return n;
+    }
 
     public static void ResetStats()
     {
@@ -246,6 +285,7 @@ public static class PedSim
     public static void StepResident(float dt, double dtHours, Resident r,
         PedGraph graph, double hoursAbs, Func<int, bool> mustWait)
     {
+        if (r.PanicT > 0f) r.PanicT -= dt;   // Ф17.31: таймер паники (сек)
         switch (r.Phase)
         {
             case ResPhase.Sleep:
@@ -403,7 +443,8 @@ public static class PedSim
         int a = r.Route[r.RouteIdx];
         int b = r.Route[r.RouteIdx + 1];
         float len = MathF.Max(graph.EdgeLen(a, b), 0.5f);
-        r.EdgeT += r.Speed * dt;
+        // Ф17.31: в панике бежит по маршруту (2.6 м/с против 1.2 м/с шага)
+        r.EdgeT += (r.PanicT > 0f ? PanicSpeed : r.Speed) * dt;
         if (r.EdgeT >= len)
         {
             r.RouteIdx++;
