@@ -6423,6 +6423,49 @@ public partial class Main : Node3D
         Check("Ф17.31: паника §6.2 — PanicSpread: жертва + 2 свидетеля в 15 м паникуют (12 с/10 с), дальний 20 м спокоен, null-жертва и null-список — 0, PanicSpeed 2.6 м/с",
             spread31 ? 1 : 0, 1, 0.1);
 
+        // Ф17.32 (v0.117): остановки ОТ v2 — реестр с соседями:
+        // две линии с хабом на узле 10 + одиночная изолированная
+        var g32 = TransitSim.BuildStopGraph(new List<int[]>
+        {
+            new[] { 5, 10, 15 }, new[] { 10, 20, 25 }, new[] { 30 },
+        });
+        bool graph32 = g32.Nodes.Count == 6 &&
+            g32.Neighbors[10].SequenceEqual(new[] { 5, 15, 20 }) &&
+            g32.Neighbors[5].SequenceEqual(new[] { 10 }) &&
+            g32.Edges.Count == 4 && g32.HubCount == 1 &&
+            g32.LinesOf[10].Length == 2 &&
+            g32.Neighbors[30].Length == 0 && g32.LinesOf[30].Length == 1 &&
+            TransitSim.BuildStopGraph(null).Nodes.Count == 0;
+        Check("Ф17.32: соседи остановок §9.1 v2 — BuildStopGraph: 2 линии с хабом 10 (соседи 5/15/20, дедуп) + изолированная одиночная (0 соседей, 1 линия), 4 перегона без дубликатов, null — пусто",
+            graph32 ? 1 : 0, 1, 0.1);
+
+        // Ф17.32: пересадка через соседа — TransferViaNeighbor по прямой
+        // линии узлов (0..400 м, шаг 10): от хаба 10 к цели 25 — сосед 20
+        // на линии с довозом и ближе всех; линии считаются кольцевыми
+        // (BestAlightStop v1 с wrap), поэтому «недовозящих» данных нет —
+        // негатив покрывают guard-случаи
+        var path32 = new LivingCity.TrafficPath
+        {
+            Points = new Vector3[41],
+            SpeedMps = 1.35f,
+        };
+        for (int i = 0; i <= 40; i++) path32.Points[i] = new Vector3(i * 10f, 0f, 0f);
+        path32.CumDist = new float[41];
+        for (int i = 1; i <= 40; i++) path32.CumDist[i] = i * 10f;
+        path32.TotalLen = 400f;
+        var ped32 = PedGraph.Build(new List<LivingCity.TrafficPath> { path32 },
+            new List<Vector3>(), new List<Vector3>());
+        int tPos = TransitSim.TransferViaNeighbor(g32, ped32, 10, 25);
+        int tNeg = TransitSim.TransferViaNeighbor(null, ped32, 10, 25);
+        int tNeg2 = TransitSim.TransferViaNeighbor(g32, ped32, -1, 25);
+        TransitSim.TransferTotal = 7;
+        TransitSim.ResetStats();
+        bool transfer32 = tPos == 20 && tNeg == -1 && tNeg2 == -1 &&
+            TransitSim.TransferTotal == 0 &&
+            TransitSim.TransferViaNeighbor(g32, ped32, 10, 25) == 20;
+        Check("Ф17.32: пересадка через соседа — TransferViaNeighbor: цель 25 — сосед 20 (линия довозит, ближе кандидатов 5/15), null-граф и кривой узел → -1, ResetStats обнуляет TransferTotal",
+            transfer32 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",

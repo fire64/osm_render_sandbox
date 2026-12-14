@@ -24,6 +24,7 @@ public static class TransitSim
     {
         BoardedTotal = 0; AlightedTotal = 0; FaresPaid = 0; FareEvaders = 0;
         FareRevenue = 0f;
+        TransferTotal = 0;   // Ф17.32: пересадки через соседа
     }
 
     /// <summary>Интервал расписания, игровых минут (GDD §9.1): 05–07 → 20,
@@ -73,6 +74,123 @@ public static class TransitSim
             int idx = (currentIdx + k) % n;
             float d = graph.Nodes[stopNodes[idx]].DistanceTo(goal);
             if (d < bestD - 1f) { bestD = d; best = idx; }
+        }
+        return best;
+    }
+
+    // ---- Ф17.32 (v0.117): остановки ОТ v2 — соседи ----
+
+    /// <summary>Счётчик пересадок через соседа (приёмка).</summary>
+    public static int TransferTotal;
+
+    /// <summary>Реестр остановок города: уникальные узлы-остановки, соседи
+    /// (prev/next по каждой линии), перегоны-рёбра без направления с дедупом,
+    /// список линий каждой остановки. Хаб — остановка с ≥2 линиями.</summary>
+    public sealed class StopGraph
+    {
+        public List<int> Nodes = new();
+        public Dictionary<int, int[]> Neighbors = new();
+        public Dictionary<int, int[]> LinesOf = new();
+        public List<(int A, int B)> Edges = new();
+        public List<int[]> Lines = new();
+        public int HubCount;
+    }
+
+    /// <summary>Построение реестра (чистая функция — самотест): из линий
+    /// (упорядоченные узлы остановок) — соседи по перегонам, рёбра-перегоны
+    /// с дедупом ((a,b) как (min,max)), LinesOf для пересадок. Кольцевой
+    /// wrap не делается: автобус туда-обратно, last↔first — не перегон.</summary>
+    public static StopGraph BuildStopGraph(IList<int[]> lineStops)
+    {
+        var g = new StopGraph();
+        if (lineStops == null) return g;
+        var seenNode = new HashSet<int>();
+        var seenEdge = new HashSet<(int, int)>();
+        for (int li = 0; li < lineStops.Count; li++)
+        {
+            var stops = lineStops[li];
+            if (stops == null || stops.Length == 0) continue;
+            g.Lines.Add((int[])stops.Clone());
+            for (int i = 0; i < stops.Length; i++)
+            {
+                int node = stops[i];
+                if (node < 0) continue;
+                if (seenNode.Add(node))
+                {
+                    g.Nodes.Add(node);
+                    g.Neighbors[node] = Array.Empty<int>();
+                    g.LinesOf[node] = Array.Empty<int>();
+                }
+            }
+        }
+        foreach (var kv in g.Neighbors)
+        {
+            var nb = new List<int>();
+            var seenNb = new HashSet<int>();
+            var lines = new List<int>();
+            for (int li = 0; li < g.Lines.Count; li++)
+            {
+                var stops = g.Lines[li];
+                for (int i = 0; i < stops.Length; i++)
+                {
+                    if (stops[i] != kv.Key) continue;
+                    lines.Add(li);
+                    if (i > 0 && stops[i - 1] != kv.Key &&
+                        seenNb.Add(stops[i - 1])) nb.Add(stops[i - 1]);
+                    if (i + 1 < stops.Length && stops[i + 1] != kv.Key &&
+                        seenNb.Add(stops[i + 1])) nb.Add(stops[i + 1]);
+                }
+            }
+            g.Neighbors[kv.Key] = nb.ToArray();
+            g.LinesOf[kv.Key] = lines.ToArray();
+            if (lines.Count >= 2) g.HubCount++;
+        }
+        foreach (var stops in g.Lines)
+            for (int i = 1; i < stops.Length; i++)
+            {
+                int a = stops[i - 1], b = stops[i];
+                if (a < 0 || b < 0 || a == b) continue;
+                var edge = a < b ? (a, b) : (b, a);
+                if (seenEdge.Add(edge)) g.Edges.Add(edge);
+            }
+        return g;
+    }
+
+    /// <summary>Пересадка через соседа (Ф17.32): BestAlightStop на текущей
+    /// линии не нашёл выход, но сосед B текущей остановки обслуживается
+    /// другой линией, у которой есть остановка впереди B, приближающая к
+    /// цели. Возвращает лучший сосед (минимум дистанции узла B к цели)
+    /// или -1. Чистая функция — самотест.</summary>
+    public static int TransferViaNeighbor(StopGraph g, PedGraph ped,
+        int curNode, int goalNode)
+    {
+        if (g == null || ped == null || curNode < 0 || goalNode < 0 ||
+            !g.Neighbors.TryGetValue(curNode, out var nbs)) return -1;
+        var goal = ped.Nodes[goalNode];
+        int best = -1;
+        float bestD = 0f;
+        foreach (int b in nbs)
+        {
+            if (b < 0 || b >= ped.Nodes.Count ||
+                !g.LinesOf.TryGetValue(b, out var lines)) continue;
+            bool helpful = false;
+            foreach (int li in lines)
+            {
+                if (li < 0 || li >= g.Lines.Count) continue;
+                var stops = g.Lines[li];
+                int idxB = -1;
+                for (int i = 0; i < stops.Length; i++)
+                    if (stops[i] == b) { idxB = i; break; }
+                if (idxB >= 0 &&
+                    BestAlightStop(stops, ped, goalNode, idxB) >= 0)
+                {
+                    helpful = true;
+                    break;
+                }
+            }
+            if (!helpful) continue;
+            float d = ped.Nodes[b].DistanceTo(goal);
+            if (best < 0 || d < bestD) { best = b; bestD = d; }
         }
         return best;
     }

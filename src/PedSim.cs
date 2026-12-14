@@ -189,6 +189,7 @@ public sealed class Resident
     public string Track = "";         // трек приёмки «дом → остановка → работа → дом»
     public float LateralOffset;       // боковой сдвиг от оси тротуара
     public float PanicT;              // Ф17.31: паника (реальные сек; 0 — спокойна)
+    public int TransferNode = -1;     // Ф17.32: сосед-остановка после пересадки
 
     // Поездка в ОТ (Ф17.4 M3): LivingCity управляет позицией и высадкой
     public object BusRef;             // VehicleState автобуса (без типа — чистота PedSim)
@@ -362,10 +363,14 @@ public static class PedSim
                 r.WaitTimer -= dtHours;
                 if (r.WaitTimer <= 0)
                 {
-                    // v1 (M3 заменит на автобус): «не дождался» — пешком к работе
-                    r.Route = graph.Route(r.StopNode, r.WorkNode);
+                    // v1 (M3 заменит на автобус): «не дождался» — пешком к работе;
+                    // Ф17.32: после пересадки стартуем от остановки-соседа
+                    int fromNode = r.TransferNode >= 0 ? r.TransferNode
+                        : r.StopNode;
+                    r.Route = graph.Route(fromNode, r.WorkNode);
                     if (r.Route is { Count: >= 2 })
                     {
+                        r.TransferNode = -1;
                         r.Phase = ResPhase.Walk;
                         r.RouteIdx = 0;
                         r.EdgeT = 0f;

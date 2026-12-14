@@ -1295,6 +1295,7 @@ public static partial class LivingCity
 
         private readonly List<BusLine> _busLines = new();
         private readonly Dictionary<VehicleState, BusLine> _busLineOf = new();
+        private TransitSim.StopGraph _stopGraph;   // Ф17.32: соседи остановок
 
         private static readonly Vector3[] SeatOffsets =
         {
@@ -1527,6 +1528,18 @@ public static partial class LivingCity
                     };
                     _busLines.Add(line);
                     _busLineOf[st] = line;
+                    // Ф17.32: реестр остановок с соседями — пересборка
+                    // (линий мало, остановок немного — дёшево)
+                    var linesArr = new int[_busLines.Count][];
+                    for (int li = 0; li < _busLines.Count; li++)
+                        linesArr[li] = _busLines[li].StopNodes;
+                    _stopGraph = TransitSim.BuildStopGraph(linesArr);
+                    TickerPush($"ОТ: остановок {_stopGraph.Nodes.Count}, " +
+                               $"перегонов {_stopGraph.Edges.Count}, " +
+                               $"хабов {_stopGraph.HubCount}");
+                    GD.Print($"[transit-stops] остановок {_stopGraph.Nodes.Count} " +
+                             $"(хабов {_stopGraph.HubCount}), " +
+                             $"перегонов {_stopGraph.Edges.Count}");
                 }
 
             GD.Print($"[city-residents] v1: зданий {res.ResidentialSites?.Count ?? 0}, " +
@@ -1690,6 +1703,33 @@ public static partial class LivingCity
                                 r.Track += r.WalkGoal == 1 ? "off2work@" : "off2home@";
                             }
                         }
+                        else if (exitIdx < 0 && _stopGraph != null)
+                        {
+                            // Ф17.32: пересадка через соседа — линия не
+                            // приближает к цели, но сосед обслуживается
+                            // другой линией с приближением: выходим и
+                            // идём к соседу (AtStop там дождётся её)
+                            int curNode = curLine.StopNodes[curIdx];
+                            int nb = TransitSim.TransferViaNeighbor(
+                                _stopGraph, PedNet, curNode, goal);
+                            if (nb >= 0 && nb != curNode)
+                            {
+                                r.Route = PedNet.Route(curNode, nb);
+                                if (r.Route is { Count: >= 2 })
+                                {
+                                    r.Phase = ResPhase.Walk;
+                                    r.RouteIdx = 0;
+                                    r.EdgeT = 0f;
+                                    r.WalkGoal = 0;
+                                    r.TransferNode = nb;
+                                    r.Pos = PedNet.Nodes[curNode];
+                                    r.BusRef = null;
+                                    TransitSim.AlightedTotal++;
+                                    TransitSim.TransferTotal++;
+                                    r.Track += "transfer@";
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1752,7 +1792,11 @@ public static partial class LivingCity
                                  $"посажено {TransitSim.BoardedTotal}, высажено " +
                                  $"{TransitSim.AlightedTotal}, в автобусах {onBus}, " +
                                  $"выручка {TransitSim.FareRevenue:0} ₡, " +
-                                 $"зайцев {TransitSim.FareEvaders}");
+                                 $"зайцев {TransitSim.FareEvaders}, " +
+                                 $"остановок {_stopGraph?.Nodes.Count ?? 0} " +
+                                 $"(хабов {_stopGraph?.HubCount ?? 0}), " +
+                                 $"перегонов {_stopGraph?.Edges.Count ?? 0}, " +
+                                 $"пересадок {TransitSim.TransferTotal}");
                     }
                 }
             }
