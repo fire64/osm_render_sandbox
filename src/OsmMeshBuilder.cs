@@ -39,6 +39,51 @@ public static class OsmMeshBuilder
         public Vector3 Center;
         public int Levels;
         public string Kind;
+        /// <summary>Ф17.35: адресная точка — дверь (узел OSM entrance=*/door=*
+        /// на контуре здания, ближайшая к центру); null — дверей нет
+        /// (адрес = узел графа, поведение v0.119).</summary>
+        public Vector3? AddressPos;
+    }
+
+    /// <summary>Ф17.35 (v0.120, §5.6 «адреса v3»): адресная точка здания —
+    /// дверь на контуре (или ≤ margin от него), ближайшая к центру. Двери
+    /// собраны заранее по всем узлам entrance=*/door=* (res.DoorPositions
+    /// наполняется в BuildCore до прохода по зданиям), чужие двери отсекаются
+    /// расстоянием до контура. Чистая функция — самотест.</summary>
+    public static Vector3? PickAddressPoint(List<P2> poly, float cx, float cz,
+        List<Vector2> doors, float marginM = 3f)
+    {
+        if (poly == null || poly.Count < 3 || doors == null || doors.Count == 0)
+            return null;
+        float bestD = float.MaxValue;
+        Vector2? best = null;
+        foreach (var d in doors)
+        {
+            if (EdgeDistM(poly, d) > marginM) continue;
+            float dc = d.DistanceTo(new Vector2(cx, cz));
+            if (dc < bestD) { bestD = dc; best = d; }
+        }
+        return best.HasValue ? new Vector3(best.Value.X, 0f, best.Value.Y) : null;
+    }
+
+    /// <summary>Расстояние точки до контура (по рёбрам замкнутого
+    /// многоугольника, минимальное).</summary>
+    private static float EdgeDistM(List<P2> poly, Vector2 p)
+    {
+        float best = float.MaxValue;
+        for (int i = 0; i < poly.Count; i++)
+        {
+            var a = poly[i];
+            var b = poly[(i + 1) % poly.Count];
+            float ax = (float)a.X, az = (float)a.Z;
+            float abx = (float)b.X - ax, abz = (float)b.Z - az;
+            float t = ((p.X - ax) * abx + (p.Y - az) * abz) /
+                MathF.Max(abx * abx + abz * abz, 1e-6f);
+            t = Math.Clamp(t, 0f, 1f);
+            float dx = p.X - (ax + t * abx), dz = p.Y - (az + t * abz);
+            best = MathF.Min(best, MathF.Sqrt(dx * dx + dz * dz));
+        }
+        return best;
     }
 
     public sealed class Result
@@ -3552,6 +3597,10 @@ void fragment() {
                 Center = new Vector3((float)cx, baseY, (float)cz),
                 Levels = levels,
                 Kind = rbld,
+                // Ф17.35: адресная точка — дверь (entrance=*/door=* на
+                // контуре, ближайшая к центру); нет — null → адрес = узел
+                AddressPos = PickAddressPoint(outer, cx, cz,
+                    res.DoorPositions),
             });
         }
         // Культовое здание без height/levels: стены собора много выше

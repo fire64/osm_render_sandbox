@@ -5263,7 +5263,8 @@ public partial class Main : Node3D
             double dtHours = dt / 60.0;
             double tod = hAbs % 24.0;
             bool closed = tod < 8.0 && tod >= 6.0;
-            int beforeNode = sim1.Route is { Count: > 0 } ? sim1.Route[sim1.RouteIdx] : -1;
+            int beforeNode = sim1.Route is { Count: > 0 } && sim1.RouteIdx >= 0
+                ? sim1.Route[sim1.RouteIdx] : -1; // Ф17.35: RouteIdx=-1 — доводка от двери
             PedSim.StepResident(dt, dtHours, sim1, pedGraph, hAbs,
                 n => closed && n == 10);
             if (beforeNode == 10 && closed && sim1.Route != null) crossingsWaited++;
@@ -6543,6 +6544,40 @@ public partial class Main : Node3D
             TransitSim.ExitAddressTotal == 0;
         Check("Ф17.34: выход у адреса §5.6 — ExitAddressStop: из 200/100/50/150 м при пороге 120 → 50-метровая (idx 2); все >120 → -1 (не едет витками); wrap с последнего индекса → 0; порог 5 → -1; null и кривой boardIdx → -1; ResetStats обнуляет ExitAddressTotal",
             exit34 ? 1 : 0, 1, 0.1);
+
+        // Ф17.35 (v0.120): адреса v3 — адресная точка дома = дверь на контуре
+        var poly35 = new List<P2> { new(0, 0), new(10, 0), new(10, 10), new(0, 10) };
+        var doors35 = new List<Vector2>
+        {
+            new(5f, 0.2f),    // наша дверь на контуре (юг), ближе всех к центру
+            new(9f, 0.5f),    // наша, но дальше от центра
+            new(30f, 30f),    // чужая — далеко за маргином
+        };
+        var addr35 = OsmMeshBuilder.PickAddressPoint(poly35, 5f, 5f, doors35);
+        var addr35none = OsmMeshBuilder.PickAddressPoint(poly35, 5f, 5f,
+            new List<Vector2> { new(30f, 30f) });
+        bool door35 = addr35.HasValue &&
+            MathF.Abs(addr35.Value.X - 5f) < 0.01f &&
+            MathF.Abs(addr35.Value.Z - 0.2f) < 0.01f &&    // ближайшая к центру
+            !addr35none.HasValue &&                         // чужая отсечена маргином
+            OsmMeshBuilder.PickAddressPoint(poly35, 5f, 5f, null) == null;
+        Check("Ф17.35: адресная точка дома — PickAddressPoint: дверь на контуре (юг, 0.2) выбрана как ближайшая к центру; дверь чужого здания (28+ м от контура) отсечена маргином 3 м → null; doors=null → null",
+            door35 ? 1 : 0, 1, 0.1);
+
+        // Ф17.35: перегон до двери — StepDoorLeg (шаг/overshoot/стоянка) +
+        // дверная поправка выхода «у адреса» (дверь ближе узла на 45 м)
+        var leg35a = PedSim.StepDoorLeg(new Vector3(0, 0, 0), new Vector3(10, 0, 0), 1f, 1.2f);
+        var leg35b = PedSim.StepDoorLeg(new Vector3(0, 0, 0), new Vector3(10, 0, 0), 10f, 1.2f);
+        var leg35c = PedSim.StepDoorLeg(new Vector3(5, 0, 0), new Vector3(5, 0, 0), 1f, 1.2f);
+        var stops35 = new List<Vector3> { new(200f, 0, 0), new(130f, 0, 0) };
+        int e35door = TransitSim.ExitAddressStop(stops35, new Vector3(45f, 0, 0), 0);
+        int e35node = TransitSim.ExitAddressStop(stops35, Vector3.Zero, 0);
+        bool leg35 = MathF.Abs(leg35a.X - 1.2f) < 0.001f &&  // ровно speed*dt
+            leg35b.X == 10f &&                                // overshoot → точно в дверь
+            leg35c == new Vector3(5, 0, 0) &&                 // у двери стоит
+            e35door == 1 && e35node == -1;                    // дверь меняет решение
+        Check("Ф17.35: перегон до двери — StepDoorLeg шаг ровно speed*dt, overshoot → точно в дверь, у двери стоит; ExitAddressStop с адресной точкой: остановка в 130 м от узла (узловая логика -1), но в 85 м от двери → выход idx 1",
+            leg35 ? 1 : 0, 1, 0.1);
 
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);

@@ -196,6 +196,10 @@ public sealed class Resident
     public Vector3 SeatOffset;        // сидячее место относительно автобуса
     public int BoardedIdx = -1;       // индекс остановки посадки на маршруте
 
+    // Ф17.35 (v0.120, §5.6 «адреса v3»): адресные точки и доводка до двери
+    public Vector3 HomePos, WorkPos;  // адресные точки (двери; без двери = узел)
+    public Vector3? DoorLegTo;        // доводка до двери после маршрута (null — нет)
+
     private const double ShiftLen = 8.0; // длительность смены, игровых часов
 
     /// <summary>Профиль → домашние дела в игровых часах.</summary>
@@ -260,6 +264,18 @@ public static class PedSim
         Vector3 zAxis = -fwd;
         Vector3 xAxis = up.Cross(zAxis).Normalized();
         return new Basis(xAxis, up, zAxis);
+    }
+
+    /// <summary>Ф17.35: шаг доводки до адресной точки (двери) — прямая вне
+    /// графа, без ожиданий переходов; длина шага speed*dt, при overshoot —
+    /// точно в дверь. Чистая функция — самотест.</summary>
+    public static Vector3 StepDoorLeg(Vector3 pos, Vector3 door, float dt,
+        float speed = 1.2f)
+    {
+        var to = door - pos;
+        float len = to.Length();
+        if (len <= MathF.Max(speed * dt, 1e-5f)) return door;
+        return pos + to * (speed * dt / len);
     }
 
     /// <summary>Ф17.31: паника — жертва бежит victimT секунд, свидетели
@@ -358,7 +374,7 @@ public static class PedSim
                         if (r.Route is { Count: >= 2 })
                         {
                             r.Phase = ResPhase.Walk;
-                            r.RouteIdx = 0;
+                            r.RouteIdx = -1;   // Ф17.35: от двери дома — доводка до узла
                             r.EdgeT = 0f;
                             r.WalkGoal = 3;
                             r.Track += $"school-run@{r.Tod(hoursAbs):F1} ";
@@ -373,7 +389,7 @@ public static class PedSim
                         if (r.Route is { Count: >= 2 })
                         {
                             r.Phase = ResPhase.Walk;
-                            r.RouteIdx = 0;
+                            r.RouteIdx = -1;   // Ф17.35: от двери дома — доводка до узла
                             r.EdgeT = 0f;
                             r.Track += $"out@{r.Tod(hoursAbs):F1} ";
                         }
@@ -404,6 +420,7 @@ public static class PedSim
                         r.Phase = ResPhase.Walk;
                         r.RouteIdx = 0;
                         r.EdgeT = 0f;
+                        r.DoorLegTo = r.WorkPos;  // Ф17.35: приход у двери работы
                         r.WalkGoal = 1;
                         r.Track += $"walk2work@{r.Tod(hoursAbs):F1} ";
                     }
@@ -428,8 +445,9 @@ public static class PedSim
                     if (r.Route is { Count: >= 2 })
                     {
                         r.Phase = ResPhase.Walk;
-                        r.RouteIdx = 0;
+                        r.RouteIdx = -1;   // Ф17.35: от двери работы (или узла — старт «на работе»)
                         r.EdgeT = 0f;
+                        r.DoorLegTo = r.HomePos;  // Ф17.35: приход к двери дома
                         r.WalkGoal = 2;
                         r.Track += $"home-bound@{r.Tod(hoursAbs):F1} ";
                     }
@@ -447,6 +465,7 @@ public static class PedSim
                         r.Phase = ResPhase.Walk;
                         r.RouteIdx = 0;
                         r.EdgeT = 0f;
+                        r.DoorLegTo = r.HomePos;  // Ф17.35: приход к двери дома
                         r.WalkGoal = 2;
                         r.Track += $"home-bound@{r.Tod(hoursAbs):F1} ";
                     }
@@ -466,9 +485,49 @@ public static class PedSim
     private static void StepWalk(float dt, double dtHours, Resident r,
         PedGraph graph, double hoursAbs, Func<int, bool> mustWait)
     {
-        if (r.Route == null || r.RouteIdx + 1 >= r.Route.Count)
+        if (r.Route == null)
         {
             Arrive(r, hoursAbs);
+            return;
+        }
+        // Ф17.35: доводка до двери — прямая вне графа после маршрута
+        // (короткий перегон ≤ 25 м, ожидания переходов не нужны)
+        if (r.RouteIdx + 1 >= r.Route.Count)
+        {
+            if (r.DoorLegTo.HasValue)
+            {
+                var door = r.DoorLegTo.Value;
+                var to = door - r.Pos;
+                if (to.Length() <= MathF.Max(r.Speed * dt, 1e-4f))
+                {
+                    r.Pos = door;
+                    r.DoorLegTo = null;
+                    Arrive(r, hoursAbs);
+                    return;
+                }
+                r.Fwd = to.Normalized();
+                r.Pos = StepDoorLeg(r.Pos, door, dt, r.Speed);
+                return;
+            }
+            r.Pos = graph.Nodes[r.Route[^1]];
+            Arrive(r, hoursAbs);
+            return;
+        }
+        // Ф17.35: выход из подъезда — доводка от двери до первого узла
+        // маршрута (RouteIdx = -1 у маршрутов, стартующих из дома/работы)
+        if (r.RouteIdx < 0)
+        {
+            var start = graph.Nodes[r.Route[0]];
+            var to = start - r.Pos;
+            if (to.Length() <= MathF.Max(r.Speed * dt, 1e-4f))
+            {
+                r.Pos = start;
+                r.RouteIdx = 0;
+                r.EdgeT = 0f;
+                return;
+            }
+            r.Fwd = to.Normalized();
+            r.Pos = StepDoorLeg(r.Pos, start, dt, r.Speed);
             return;
         }
         // переход закрыт → стоим на узле
@@ -487,7 +546,8 @@ public static class PedSim
             if (r.RouteIdx + 1 >= r.Route.Count)
             {
                 r.Pos = graph.Nodes[r.Route[^1]];
-                Arrive(r, hoursAbs);
+                if (!r.DoorLegTo.HasValue)    // Ф17.35: есть доводка до двери —
+                    Arrive(r, hoursAbs);      // Arrive после неё (следующий кадр)
                 return;
             }
             a = r.Route[r.RouteIdx];

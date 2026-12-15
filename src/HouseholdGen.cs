@@ -66,6 +66,17 @@ public static class HouseholdGen
             int homeNode = graph.NearestNode(site.Center);
             if (homeNode < 0) continue;
 
+            // Ф17.35: адресная точка дома — дверь (entrance=*), если найдена
+            // и в 25 м от узла графа (перегон до двери короткий и безопасный);
+            // иначе адрес = узел (поведение v0.119)
+            Vector3 homeDoor = graph.Nodes[homeNode];
+            if (site.AddressPos.HasValue)
+            {
+                var door35 = new Vector3(site.AddressPos.Value.X,
+                    homeDoor.Y, site.AddressPos.Value.Z);
+                if (homeDoor.DistanceTo(door35) <= 25f) homeDoor = door35;
+            }
+
             households++;
             rng = rng * 1664525u + 1013904223u;
             int inHouse = 1 + (int)((rng >> 9) % 4u); // 1–4 жителя
@@ -78,6 +89,7 @@ public static class HouseholdGen
                     Rng = rng,
                     Household = households,
                     HomeNode = homeNode,
+                    HomePos = homeDoor,   // Ф17.35: адресная точка дома (дверь или узел)
                 };
                 r.Profile = ((rng >> 11) % 3u) switch
                 {
@@ -99,6 +111,7 @@ public static class HouseholdGen
                 r.StopNode = PickStop(graph, homeNode, stopNodes, ref rng);
                 // Работа: узел графа ≥ 300 м от дома (аттрактор v1)
                 r.WorkNode = PickWork(graph, homeNode, r.StopNode, ref rng);
+                r.WorkPos = graph.Nodes[r.WorkNode]; // Ф17.35: работа — узел (двери работы в v1 нет)
                 // Ф17.15: ~25% — школьники; школа — ближайший узел к POI
                 // amenity=school (случайный POI по Rng, детерминированно)
                 r.IsStudent = (r.Rng >> 20 & 3u) == 0u;
@@ -136,7 +149,9 @@ public static class HouseholdGen
                         PedGraph.HoursUntil(startHoursAbs, workEndHour);
                 }
 
-                r.Pos = graph.Nodes[homeNode];
+                // Ф17.35: старт у адресной точки — дома у двери дома,
+                // работающие на узле работы (Work-фаза позицию не ведёт)
+                r.Pos = r.Phase == ResPhase.Work ? r.WorkPos : homeDoor;
                 residents.Add(r);
             }
         }

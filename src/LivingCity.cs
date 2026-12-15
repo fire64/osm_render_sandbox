@@ -1697,12 +1697,15 @@ public static partial class LivingCity
                     {
                         int curIdx = NearestStopIdx(curLine, bus.Dist);
                         int goal = r.WalkGoal == 1 ? r.WorkNode : r.HomeNode;
+                        // Ф17.35: адресная точка цели — дверь (HomePos/WorkPos,
+                        // без двери = узел графа), не узел: выход «у адреса»
+                        // меряется до двери дома
+                        Vector3 goalDoor = r.WalkGoal == 1 ? r.WorkPos : r.HomePos;
                         // Ф17.34: выход «у адреса» — остановка ≤ 120 м пешком
-                        // от адресной точки цели (узел цели; точки адресов
-                        // домов между узлами — v3); ничего ≤ порога → -1 —
+                        // от адресной точки цели; ничего ≤ порога → -1 —
                         // пересадка через соседа Ф17.32 живёт
                         int exitIdx = TransitSim.ExitAddressStop(
-                            curLine.StopPos, PedNet.Nodes[goal], r.BoardedIdx);
+                            curLine.StopPos, goalDoor, r.BoardedIdx);
                         if (exitIdx >= 0 && exitIdx != r.BoardedIdx)
                         {
                             int exitNode = curLine.StopNodes[exitIdx];
@@ -1712,6 +1715,7 @@ public static partial class LivingCity
                                 r.Phase = ResPhase.Walk;
                                 r.RouteIdx = 0;
                                 r.EdgeT = 0f;
+                                r.DoorLegTo = goalDoor; // Ф17.35: доводка до двери
                                 r.Pos = PedNet.Nodes[exitNode];
                                 r.BusRef = null;
                                 TransitSim.AlightedTotal++;
