@@ -237,6 +237,31 @@ public static class PedSim
     public static bool IsHitPush(float distM, float playerSpeedMps)
         => distM < 1.4f && playerSpeedMps > 2f && playerSpeedMps < 8f;
 
+    // Ф17.34 (v0.119, §5.6): пассажиры ОТ v2 — сидящие позы в автобусах
+    /// <summary>Наклон сидящего корпуса вперёд по ходу (рад ≈ 10°).</summary>
+    public const float SeatPitch = 0.18f;
+    /// <summary>Присед пассажира на сиденье, м (рендер опускает на SeatDrop).</summary>
+    public const float SeatDrop = 0.35f;
+
+    /// <summary>Ф17.34: сидячая поза пассажира в автобусе (чистая функция —
+    /// самотест): ортонормальный базис автобуса, корпус наклонён вперёд
+    /// по ходу — Up поворачивается к fwd на SeatPitch; горизонтальный fwd
+    /// сохраняется, det &gt; 0 (поворот, не отражение), нулевой fwd →
+    /// дефолт Forward. Конвенция транспорта как у BuildVehicleBasis:
+    /// локальная ось -Z направлена по движению.</summary>
+    public static Basis SeatPose(Vector3 busFwd)
+    {
+        Vector3 fwd = busFwd.LengthSquared() > 1e-6f
+            ? new Vector3(busFwd.X, 0f, busFwd.Z).Normalized()
+            : Vector3.Forward;
+        // Up поворачивается к fwd на SeatPitch (fwd горизонтален →
+        // |up| = √(cos²+sin²) = 1 — базис уже ортонормальный)
+        Vector3 up = Vector3.Up * MathF.Cos(SeatPitch) + fwd * MathF.Sin(SeatPitch);
+        Vector3 zAxis = -fwd;
+        Vector3 xAxis = up.Cross(zAxis).Normalized();
+        return new Basis(xAxis, up, zAxis);
+    }
+
     /// <summary>Ф17.31: паника — жертва бежит victimT секунд, свидетели
     /// в радиусе (15 м) — witnessT. Возвращает число запаниковавших.
     /// Ф17.33: если кроме жертвы кто-то видел (n ≥ 2) — «старший

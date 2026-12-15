@@ -1291,6 +1291,7 @@ public static partial class LivingCity
             public VehicleState Bus;
             public float[] StopDists;
             public int[] StopNodes;
+            public Vector3[] StopPos;   // Ф17.34: позиции остановок (адресный выход)
         }
 
         private readonly List<BusLine> _busLines = new();
@@ -1522,11 +1523,15 @@ public static partial class LivingCity
                             nodes.Add(n);
                     }
                     if (nodes.Count < 2) continue;
+                    var stopPos34 = new Vector3[nodes.Count];
+                    for (int i34 = 0; i34 < nodes.Count; i34++)
+                        stopPos34[i34] = PedNet.Nodes[nodes[i34]];
                     var line = new BusLine
                     {
                         Bus = st,
                         StopDists = st.Path.StopDists,
                         StopNodes = nodes.ToArray(),
+                        StopPos = stopPos34,
                     };
                     _busLines.Add(line);
                     _busLineOf[st] = line;
@@ -1681,15 +1686,23 @@ public static partial class LivingCity
                 }
                 else if (r.Phase == ResPhase.OnBus && r.BusRef is VehicleState bus)
                 {
-                    r.Pos = SamplePath(bus.Path, bus.Dist, bus.Dir < 0f, out _)
-                            + r.SeatOffset;
+                    // Ф17.34: Fwd = тангенс пути автобуса — питает сидячую
+                    // позу в рендере (стоячая база от последнего шага ушла)
+                    var busPos34 = SamplePath(bus.Path, bus.Dist, bus.Dir < 0f,
+                        out Vector3 busFwd34);
+                    r.Pos = busPos34 + r.SeatOffset;
+                    r.Fwd = busFwd34;
                     if (bus.DwellTimer > 0f &&
                         _busLineOf.TryGetValue(bus, out var curLine))
                     {
                         int curIdx = NearestStopIdx(curLine, bus.Dist);
                         int goal = r.WalkGoal == 1 ? r.WorkNode : r.HomeNode;
-                        int exitIdx = TransitSim.BestAlightStop(
-                            curLine.StopNodes, PedNet, goal, r.BoardedIdx);
+                        // Ф17.34: выход «у адреса» — остановка ≤ 120 м пешком
+                        // от адресной точки цели (узел цели; точки адресов
+                        // домов между узлами — v3); ничего ≤ порога → -1 —
+                        // пересадка через соседа Ф17.32 живёт
+                        int exitIdx = TransitSim.ExitAddressStop(
+                            curLine.StopPos, PedNet.Nodes[goal], r.BoardedIdx);
                         if (exitIdx >= 0 && exitIdx != r.BoardedIdx)
                         {
                             int exitNode = curLine.StopNodes[exitIdx];
@@ -1702,6 +1715,7 @@ public static partial class LivingCity
                                 r.Pos = PedNet.Nodes[exitNode];
                                 r.BusRef = null;
                                 TransitSim.AlightedTotal++;
+                                TransitSim.ExitAddressTotal++;
                                 r.Track += r.WalkGoal == 1 ? "off2work@" : "off2home@";
                             }
                         }
@@ -1753,6 +1767,14 @@ public static partial class LivingCity
                         pos.Y += MathF.Abs(MathF.Sin(_time * 6.5f + i)) * 0.035f;
                     else if (r.Phase == ResPhase.AtStop)   // Ф17.19: «анимация ожидания» §4.5
                         pos.Y += MathF.Sin(_time * 2f + i) * 0.015f;
+                    else if (r.Phase == ResPhase.OnBus)    // Ф17.34: сидячая поза
+                    {
+                        // сидячий базис по ходу автобуса + присед на сиденье
+                        pos -= Vector3.Up * PedSim.SeatDrop;
+                        mm.SetInstanceTransform(r.VisIdx,
+                            new Transform3D(PedSim.SeatPose(r.Fwd), pos));
+                        continue;
+                    }
                     mm.SetInstanceTransform(r.VisIdx,
                         new Transform3D(BuildVehicleBasis(r.Fwd), pos));
                 }
@@ -1786,13 +1808,19 @@ public static partial class LivingCity
                     // Ф17.4: метрики ОТ (расписание/пассажиры/выручка)
                     if (System.Environment.GetEnvironmentVariable("GOR_TRANSIT_METRICS") == "1")
                     {
-                        int onBus = 0;
+                        int onBus = 0, seated = 0;
                         foreach (var r in _residents)
-                            if (r.Phase == ResPhase.OnBus) onBus++;
+                            if (r.Phase == ResPhase.OnBus)
+                            {
+                                onBus++;
+                                if (r.BusRef != null) seated++; // Ф17.34: сидят
+                            }
                         GD.Print($"[transit-metrics] интервал " +
                                  $"{TransitSim.HeadwayMinutes(_hoursAbs % 24.0):F0} мин: " +
                                  $"посажено {TransitSim.BoardedTotal}, высажено " +
-                                 $"{TransitSim.AlightedTotal}, в автобусах {onBus}, " +
+                                 $"{TransitSim.AlightedTotal}, в автобусах {onBus} " +
+                                 $"(сидят {seated}), выходов у адреса " +
+                                 $"{TransitSim.ExitAddressTotal}, " +
                                  $"выручка {TransitSim.FareRevenue:0} ₡, " +
                                  $"зайцев {TransitSim.FareEvaders}, " +
                                  $"остановок {_stopGraph?.Nodes.Count ?? 0} " +

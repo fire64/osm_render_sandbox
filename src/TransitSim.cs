@@ -24,7 +24,8 @@ public static class TransitSim
     {
         BoardedTotal = 0; AlightedTotal = 0; FaresPaid = 0; FareEvaders = 0;
         FareRevenue = 0f;
-        TransferTotal = 0;   // Ф17.32: пересадки через соседа
+        TransferTotal = 0;      // Ф17.32: пересадки через соседа
+        ExitAddressTotal = 0;   // Ф17.34: высадки «у адреса»
     }
 
     /// <summary>Интервал расписания, игровых минут (GDD §9.1): 05–07 → 20,
@@ -154,6 +155,39 @@ public static class TransitSim
                 if (seenEdge.Add(edge)) g.Edges.Add(edge);
             }
         return g;
+    }
+
+    // ---- Ф17.34 (v0.119): пассажиры ОТ v2 — выход «у адреса» ----
+
+    /// <summary>«Последний перегон пешком по адресу» (§5.6): выходим,
+    /// если от остановки до адресной точки цели ≤ 120 м.</summary>
+    public const float AlightWalkMaxM = 120f;
+
+    /// <summary>Счётчик высадок «у адреса» (приёмка).</summary>
+    public static int ExitAddressTotal;
+
+    /// <summary>Ф17.34: выход «у адреса» — лучшая остановка вперёд от
+    /// посадки (минимум один перегон — сама посадка не кандидат,
+    /// кольцевой wrap), пешком ≤ walkMax до адресной точки цели.
+    /// Ничего ≤ порога → -1: пересадка через соседа (Ф17.32) живёт,
+    /// новая попытка на следующем витке. Пешком — по прямой до адресной
+    /// точки (узел цели; точки адресов домов между узлами — v3).
+    /// Чистая функция — самотест.</summary>
+    public static int ExitAddressStop(IList<Vector3> stopPos, Vector3 addr,
+        int boardIdx, float walkMax = AlightWalkMaxM)
+    {
+        if (stopPos == null || stopPos.Count < 2 || boardIdx < 0 ||
+            boardIdx >= stopPos.Count) return -1;
+        int n = stopPos.Count;
+        int best = -1;
+        float bestD = float.MaxValue;
+        for (int k = 1; k < n; k++)
+        {
+            int idx = (boardIdx + k) % n;
+            float d = stopPos[idx].DistanceTo(addr);
+            if (d <= walkMax && d < bestD) { bestD = d; best = idx; }
+        }
+        return best;
     }
 
     /// <summary>Пересадка через соседа (Ф17.32): BestAlightStop на текущей

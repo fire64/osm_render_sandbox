@@ -6500,6 +6500,50 @@ public partial class Main : Node3D
         Check("Ф17.33: вызов свидетеля — PanicSpread: волна с 2 свидетелями → 1 звонок (×2 волн = 2), уединённый удар (свидетель в 50 м) → 0 звонков, null → 0 без роста, ResetStats обнуляет PanicCalls",
             calls33 ? 1 : 0, 1, 0.1);
 
+        // Ф17.34 (v0.119): пассажиры ОТ v2 — сидящая поза в автобусе
+        var seat34 = PedSim.SeatPose(new Vector3(0, 0, 1));
+        var seat34diag = PedSim.SeatPose(new Vector3(3, 9, 4));
+        var seat34zero = PedSim.SeatPose(Vector3.Zero);
+        bool pose34 = PedSim.SeatDrop == 0.35f &&
+            PedSim.SeatPitch > 0.17f && PedSim.SeatPitch < 0.19f &&
+            MathF.Abs(seat34.Column1.Y - MathF.Cos(PedSim.SeatPitch)) < 0.002f &&
+            MathF.Abs(seat34.Column1.Y - 1f) > 0.01f &&  // не стоячий базис
+            seat34.Column1.Z > 0f &&                     // наклон вперёд по ходу
+            (seat34.Column2 + new Vector3(0, 0, 1)).Length() < 0.002f &&
+            seat34diag.Column1.Y > 0.9f &&
+            seat34.Determinant() > 0f &&                 // поворот, не отражение
+            seat34zero.Column2.Z > 0f;                   // нулевой fwd → Forward
+        Check("Ф17.34: сидящая поза §5.6 — SeatPose: присед 0.35; наклон Column1.Y ≈ 0.984 (не стоячий 1.0) вперёд по ходу; горизонтальный ход (0,0,1) сохранён; det > 0 (поворот, не отражение); наклонный fwd не ломает базис; нулевой fwd → дефолт Forward",
+            pose34 ? 1 : 0, 1, 0.1);
+
+        // Ф17.34: выход «у адреса» — ExitAddressStop (последний перегон
+        // пешком ≤ 120 м; иначе -1 — пересадка Ф17.32 на следующем витке)
+        var addr34 = new Vector3(0, 0, 0);
+        var stops34 = new List<Vector3>
+        {
+            new(200f, 0, 0), new(100f, 0, 0), new(50f, 0, 0), new(150f, 0, 0),
+        };
+        int e34best = TransitSim.ExitAddressStop(stops34, addr34, 0);
+        int e34far = TransitSim.ExitAddressStop(new List<Vector3>
+        {
+            new(200f, 0, 0), new(300f, 0, 0), new(250f, 0, 0), new(400f, 0, 0),
+        }, addr34, 0);
+        int e34wrap = TransitSim.ExitAddressStop(new List<Vector3>
+        {
+            new(100f, 0, 0), new(300f, 0, 0), new(300f, 0, 0), new(300f, 0, 0),
+        }, addr34, 3);
+        int e34thr = TransitSim.ExitAddressStop(stops34, addr34, 0, 5f);
+        TransitSim.ExitAddressTotal = 5;
+        TransitSim.ResetStats();
+        bool exit34 = e34best == 2 && e34far == -1 && e34wrap == 0 &&
+            e34thr == -1 &&
+            TransitSim.ExitAddressStop(null, addr34, 0) == -1 &&
+            TransitSim.ExitAddressStop(stops34, addr34, -1) == -1 &&
+            TransitSim.ExitAddressStop(stops34, addr34, 4) == -1 &&
+            TransitSim.ExitAddressTotal == 0;
+        Check("Ф17.34: выход у адреса §5.6 — ExitAddressStop: из 200/100/50/150 м при пороге 120 → 50-метровая (idx 2); все >120 → -1 (не едет витками); wrap с последнего индекса → 0; порог 5 → -1; null и кривой boardIdx → -1; ResetStats обнуляет ExitAddressTotal",
+            exit34 ? 1 : 0, 1, 0.1);
+
         var tk = new List<(string Text, double At)>();
         for (int i = 1; i <= 8; i++) LivingCity.TickerAddForTest(tk, $"событие {i}", i * 0.5);
         Check("Ф17.9: лента города — FIFO ≤6 (последние 6 из 8), формат HH:MM",
